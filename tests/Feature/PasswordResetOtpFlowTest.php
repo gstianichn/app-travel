@@ -106,7 +106,8 @@ test('halaman verifikasi OTP dapat diakses dan memuat input 6 digit angka', func
     $response = $this->get(route('password.otp.verify', ['email' => $this->user->email]));
     $response->assertOk();
     $response->assertSee('Verifikasi Kode OTP');
-    $response->assertSee('654321');
+    $response->assertDontSee('654321');
+    $response->assertDontSee('Mode Pengujian');
     $response->assertSee('maxlength="6"', false);
     $response->assertSee('inputmode="numeric"', false);
     $response->assertSee('pattern="[0-9]*"', false);
@@ -293,4 +294,82 @@ test('update password berhasil meng-update password di database, menghapus OTP, 
         'password_confirmation' => 'AnotherPassword2026!',
     ]);
     $reuseAttempt->assertRedirect(route('password.request'));
+});
+
+test('saat driver mail smtp aktif, preview OTP tidak ditampilkan di halaman verifikasi', function () {
+    config(['mail.default' => 'smtp']);
+    Mail::fake();
+
+    $this->post(route('password.email'), [
+        'email' => $this->user->email,
+    ])->assertRedirect(route('password.otp.verify', ['email' => $this->user->email]));
+
+    $record = DB::table('password_reset_tokens')->where('email', $this->user->email)->first();
+    expect($record)->not->toBeNull();
+
+    $verifyPage = $this->get(route('password.otp.verify', ['email' => $this->user->email]));
+    $verifyPage->assertOk();
+    $verifyPage->assertDontSee('Mode Pengujian / Driver Log');
+    $verifyPage->assertDontSee($record->otp);
+});
+
+test('OTP yang sudah diverifikasi langsung dihapus dan tidak bisa dipakai ulang', function () {
+    DB::table('password_reset_tokens')->updateOrInsert(
+        ['email' => $this->user->email],
+        [
+            'token' => 'init-token-single-use',
+            'otp' => '554433',
+            'created_at' => Carbon::now(),
+            'expires_at' => Carbon::now()->addMinutes(15),
+            'verified_at' => null,
+        ]
+    );
+
+    $this->post(route('password.otp.check'), [
+        'email' => $this->user->email,
+        'otp' => '554433',
+    ])->assertRedirect();
+
+    $record = DB::table('password_reset_tokens')->where('email', $this->user->email)->first();
+    expect($record->otp)->toBeNull()
+        ->and($record->verified_at)->not->toBeNull();
+
+    // Percobaan memakai OTP yang sama kedua kalinya harus ditolak
+    $this->post(route('password.otp.check'), [
+        'email' => $this->user->email,
+        'otp' => '554433',
+    ])->assertSessionHasErrors(['otp']);
+});
+
+test('kirim ulang OTP menerapkan jeda cooldown 60 detik', function () {
+    Mail::fake();
+
+    // Baru saja dikirim 10 detik lalu -> ditolak
+    DB::table('password_reset_tokens')->updateOrInsert(
+        ['email' => $this->user->email],
+        [
+            'token' => 'init-cooldown-token',
+            'otp' => '112233',
+            'created_at' => Carbon::now()->subSeconds(10),
+            'expires_at' => Carbon::now()->addMinutes(15),
+            'verified_at' => null,
+        ]
+    );
+
+    $blocked = $this->post(route('password.otp.resend'), [
+        'email' => $this->user->email,
+    ]);
+    $blocked->assertSessionHasErrors(['otp']);
+    Mail::assertNothingSent();
+
+    // Sudah lebih dari 60 detik -> diizinkan
+    DB::table('password_reset_tokens')
+        ->where('email', $this->user->email)
+        ->update(['created_at' => Carbon::now()->subSeconds(65)]);
+
+    $allowed = $this->post(route('password.otp.resend'), [
+        'email' => $this->user->email,
+    ]);
+    $allowed->assertRedirect(route('password.otp.verify', ['email' => $this->user->email]));
+    Mail::assertSent(ResetPasswordOtpMail::class);
 });

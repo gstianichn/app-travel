@@ -15,6 +15,10 @@ use Throwable;
 
 class ForgotPasswordController extends Controller
 {
+    private const OTP_EXPIRES_MINUTES = 15;
+
+    private const RESEND_COOLDOWN_SECONDS = 60;
+
     /**
      * Menampilkan form lupa password.
      */
@@ -87,7 +91,26 @@ class ForgotPasswordController extends Controller
             ]
         );
 
-        // Kirim OTP via SMTP Mail
+        // Pastikan SMTP aktif di luar environment unit test (tidak pakai driver 'log')
+        if ((string) config('mail.default') === 'log' && ! app()->runningUnitTests()) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+            $errorMessage = 'Pengiriman email Gmail belum aktif (MAIL_MAILER masih "log"). Lengkapi MAIL_USERNAME dan App Password Gmail di file .env lalu jalankan php artisan config:clear.';
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $errorMessage,
+                    'errors' => ['email' => [$errorMessage]],
+                ], 500);
+            }
+
+            return back()
+                ->withInput($request->only('email'))
+                ->withErrors(['email' => $errorMessage]);
+        }
+
+        // Kirim OTP via SMTP Mail secara real-time (sinkron)
         $mailSent = false;
         try {
             Mail::to($user->email)->send(new ResetPasswordOtpMail($user, $otp, 15));
@@ -100,33 +123,44 @@ class ForgotPasswordController extends Controller
             ]);
         }
 
-        $isLocalMailer = in_array((string) config('mail.default'), ['log', 'array'], true);
-        $statusMessage = $isLocalMailer
-            ? "Kode verifikasi (OTP) 6 digit telah dibuat untuk ({$user->email}). Catatan: Driver mail lokal ('".config('mail.default')."') aktif; OTP dapat dicek pada log atau preview di bawah."
-            : "Kode verifikasi (OTP) 6 digit telah dikirim ke email {$user->email}. Kode berlaku selama 15 menit.";
+        if (! $mailSent) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+            $errorMessage = 'Gagal mengirim email OTP ke '.$user->email.'. Pastikan MAIL_USERNAME dan App Password 16 digit Gmail di file .env sudah benar.';
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $errorMessage,
+                    'errors' => ['email' => [$errorMessage]],
+                ], 500);
+            }
+
+            return back()
+                ->withInput($request->only('email'))
+                ->withErrors(['email' => $errorMessage]);
+        }
+
+        $statusMessage = "Kode verifikasi (OTP) 6 digit telah dikirim ke email {$user->email}. Silakan periksa Inbox atau folder Spam Gmail Anda (berlaku 15 menit).";
 
         session([
             'reset_email' => $user->email,
             'otp_sent_to' => $user->email,
         ]);
 
-        $otpPreview = (! app()->isProduction() || $isLocalMailer) ? $otp : null;
-
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
                 'message' => $statusMessage,
                 'email' => $user->email,
-                'mail_sent' => $mailSent,
+                'mail_sent' => true,
                 'redirect_url' => route('password.otp.verify', ['email' => $user->email]),
-                'otp_preview' => $otpPreview,
             ]);
         }
 
         return redirect()->route('password.otp.verify', ['email' => $user->email])
             ->with('status', $statusMessage)
-            ->with('otp_sent_to', $user->email)
-            ->with('otp_preview', $otpPreview);
+            ->with('otp_sent_to', $user->email);
     }
 
     /**
@@ -151,7 +185,9 @@ class ForgotPasswordController extends Controller
         return view('auth.verify-otp', [
             'email' => $email,
             'expiresAt' => $record->expires_at ? Carbon::parse($record->expires_at) : null,
-            'otpPreview' => session('otp_preview') ?: ((! app()->isProduction() || in_array((string) config('mail.default'), ['log', 'array'], true)) ? $record->otp : null),
+            'resendAvailableAt' => $record->created_at
+                ? Carbon::parse($record->created_at)->addSeconds(self::RESEND_COOLDOWN_SECONDS)
+                : null,
         ]);
     }
 
@@ -190,6 +226,22 @@ class ForgotPasswordController extends Controller
                 ->withErrors(['otp' => $errorMessage]);
         }
 
+        // Tolak jika OTP sudah pernah digunakan
+        if ($record->verified_at !== null || empty($record->otp)) {
+            $errorMessage = 'Kode OTP ini sudah digunakan. Silakan minta kode OTP baru jika masih diperlukan.';
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $errorMessage,
+                    'errors' => ['otp' => [$errorMessage]],
+                ], 422);
+            }
+
+            return back()
+                ->withInput($request->only('email'))
+                ->withErrors(['otp' => $errorMessage]);
+        }
+
         // Cek kedaluwarsa 15 menit
         if ($record->expires_at && Carbon::parse($record->expires_at)->isPast()) {
             $errorMessage = 'Kode OTP telah kedaluwarsa (melebihi batas waktu 15 menit). Silakan minta kode OTP baru.';
@@ -208,7 +260,7 @@ class ForgotPasswordController extends Controller
         }
 
         // Cek kecocokan OTP
-        if ((string) $record->otp !== (string) $otp) {
+        if (! hash_equals((string) $record->otp, (string) $otp)) {
             $errorMessage = 'Kode verifikasi (OTP) tidak sesuai. Pastikan 6 digit angka yang Anda masukkan benar.';
             if ($request->wantsJson()) {
                 return response()->json([
@@ -223,12 +275,13 @@ class ForgotPasswordController extends Controller
                 ->withErrors(['otp' => $errorMessage]);
         }
 
-        // OTP Valid: buat verified reset token dan tandai verified_at
+        // OTP Valid: hapus nilai OTP agar sekali pakai, buat verified reset token, dan tandai verified_at
         $verifiedToken = Str::random(64);
         DB::table('password_reset_tokens')
             ->where('email', $email)
             ->update([
                 'token' => $verifiedToken,
+                'otp' => null,
                 'verified_at' => Carbon::now(),
             ]);
 
@@ -256,10 +309,37 @@ class ForgotPasswordController extends Controller
     }
 
     /**
-     * Kirim ulang kode OTP.
+     * Kirim ulang kode OTP dengan pembatasan jeda (cooldown 60 detik).
      */
     public function resendOtp(Request $request)
     {
+        $validated = $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        $email = strtolower(trim($validated['email']));
+        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+
+        if ($record && $record->created_at) {
+            $availableAt = Carbon::parse($record->created_at)->addSeconds(self::RESEND_COOLDOWN_SECONDS);
+            $remaining = (int) now()->diffInSeconds($availableAt, false);
+
+            if ($remaining > 0) {
+                $errorMessage = "Mohon tunggu {$remaining} detik sebelum mengirim ulang kode OTP.";
+
+                if ($request->wantsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $errorMessage,
+                        'retry_after' => $remaining,
+                        'errors' => ['otp' => [$errorMessage]],
+                    ], 429);
+                }
+
+                return back()->withErrors(['otp' => $errorMessage]);
+            }
+        }
+
         return $this->store($request);
     }
 }
