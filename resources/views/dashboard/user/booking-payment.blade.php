@@ -166,10 +166,10 @@
                 <div class="grid sm:grid-cols-[220px_minmax(0,1fr)] gap-6 items-start">
                     <div class="space-y-3">
                         <div class="w-[220px] aspect-square rounded-lg border border-slate-300 bg-white p-3">
-                            @if ($qrImageUrl)
-                                <img src="{{ $qrImageUrl }}" alt="Kode QRIS untuk membayar {{ $amount }}" class="w-full h-full object-contain">
-                            @elseif ($qrString)
+                            @if ($qrString)
                                 <div class="w-full h-full" data-qr="{{ $qrString }}" role="img" aria-label="Kode QRIS untuk membayar {{ $amount }}"></div>
+                            @elseif ($qrImageUrl)
+                                <img src="{{ $qrImageUrl }}" alt="Kode QRIS untuk membayar {{ $amount }}" class="w-full h-full object-contain">
                             @endif
                         </div>
                         @if ($isSimulated)
