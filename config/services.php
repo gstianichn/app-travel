@@ -49,4 +49,13 @@ return [
         'key' => env('GOOGLE_MAPS_API_KEY', ''),
     ],
 
+    'midtrans' => [
+        'server_key' => env('MIDTRANS_SERVER_KEY'),
+        'client_key' => env('MIDTRANS_CLIENT_KEY'),
+        'merchant_id' => env('MIDTRANS_MERCHANT_ID'),
+        'is_production' => filter_var(env('MIDTRANS_IS_PRODUCTION', false), FILTER_VALIDATE_BOOLEAN),
+        'is_sanitized' => filter_var(env('MIDTRANS_IS_SANITIZED', true), FILTER_VALIDATE_BOOLEAN),
+        'allow_unsigned_webhook' => filter_var(env('MIDTRANS_ALLOW_UNSIGNED_WEBHOOK', false), FILTER_VALIDATE_BOOLEAN),
+    ],
+
 ];
