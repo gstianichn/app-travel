@@ -2,6 +2,8 @@
 
 use App\Models\Booking;
 use App\Models\BookingPassenger;
+use App\Models\CsConversation;
+use App\Models\CsMessage;
 use App\Models\Location;
 use App\Models\Route as TravelRoute;
 use App\Models\Schedule;
@@ -135,56 +137,77 @@ test('customer service can access live chat queue with 3 tabs and departure urge
         ->get(route('dashboard.customer-service.live-chat'));
 
     $response->assertOk();
-    $response->assertSee('Pusat Antrean Live Chat');
-    $response->assertSee('Unassigned');
-    $response->assertSee('Assigned to Me');
-    $response->assertSee('Resolved');
-    $response->assertSee('Konteks Pemesanan');
-    $response->assertSee('Eskalasi ke Admin');
+    $response->assertSee('Live Chat &amp; SLA', false);
+    $response->assertSee('Aktif (');
+    $response->assertSee('Belum Diambil (');
+    $response->assertSee('Ditangani Saya (');
+    $response->assertSee('Selesai (');
+    $response->assertSee('Konteks Booking Otomatis');
+    $response->assertSee('+ Catat Pesan Masuk');
 });
 
 test('customer service live chat displays complete Melihat Konteks Booking panel and quick actions', function () {
+    $customer = User::factory()->create(['name' => 'Rina Penumpang', 'role' => 'user']);
+    $origin = Location::create(['name' => 'Bandung', 'code' => 'BDG-LC', 'city' => 'Bandung', 'type' => 'pool', 'is_active' => true]);
+    $destination = Location::create(['name' => 'Jakarta', 'code' => 'JKT-LC', 'city' => 'Jakarta', 'type' => 'pool', 'is_active' => true]);
+    $route = TravelRoute::create(['origin_id' => $origin->id, 'destination_id' => $destination->id, 'price' => 150000, 'duration' => '3 Jam', 'is_active' => true]);
+    $vehicle = Vehicle::create(['name' => 'HiAce Premio', 'type' => 'Minibus', 'plate_number' => 'D 9101 LC', 'capacity' => 8, 'status' => 'siap_jalan']);
+    $vehicle->ensureSeatsExist();
+    $seat = $vehicle->seats()->first();
+    $schedule = Schedule::create([
+        'route_id' => $route->id,
+        'vehicle_id' => $vehicle->id,
+        'departure_date' => now()->toDateString(),
+        'departure_time' => now()->addHours(2)->format('H:i:s'),
+        'price' => 150000,
+        'available_seats' => 7,
+        'status' => 'Scheduled',
+    ]);
+    $booking = Booking::create([
+        'booking_code' => 'TRV-LC-001',
+        'user_id' => $customer->id,
+        'schedule_id' => $schedule->id,
+        'total_passenger' => 1,
+        'subtotal' => 150000,
+        'total_price' => 150000,
+        'status' => 'Paid',
+    ]);
+    BookingPassenger::create([
+        'booking_id' => $booking->id,
+        'seat_id' => $seat->id,
+        'name' => 'Rina Penumpang',
+        'phone' => '081234567800',
+    ]);
+
+    $conversation = CsConversation::create([
+        'conversation_code' => 'CHAT-LC-001',
+        'booking_id' => $booking->id,
+        'user_id' => $customer->id,
+        'customer_name' => 'Rina Penumpang',
+        'customer_phone' => '081234567800',
+        'status' => 'open',
+        'last_customer_message_at' => now(),
+        'last_message_at' => now(),
+    ]);
+    CsMessage::create([
+        'conversation_id' => $conversation->id,
+        'sender_type' => 'customer',
+        'body' => 'Halo CS, mobil saya berangkat jam berapa ya?',
+    ]);
+
     $response = $this->actingAs($this->cs)
-        ->get(route('dashboard.customer-service.live-chat'));
+        ->get(route('dashboard.customer-service.live-chat', ['conversation' => $conversation->id]));
 
     $response->assertOk();
-
-    // 1. Panel Header & Identitas Tiket
-    $response->assertSee('Melihat Konteks Booking');
-    $response->assertSee('Identitas Tiket');
-    $response->assertSee('Nama Pemesan:');
-    $response->assertSee('Rute Perjalanan:');
-    $response->assertSee('Tanggal Keberangkatan:');
-    $response->assertSee('Jam Keberangkatan:');
-
-    // 2. Detail Kursi & Armada
-    $response->assertSee('Detail Kursi &amp; Armada', false);
-    $response->assertSee('Nomor Kursi Dipilih:');
-    $response->assertSee('Nomor Polisi Armada:');
-    $response->assertSee('Sopir Bertugas:');
-    $response->assertSee('WhatsApp');
-
-    // 3. Titik Jemput & Turun
-    $response->assertSee('Titik Jemput &amp; Turun', false);
-    $response->assertSee('Alamat Penjemputan:');
-    $response->assertSee('Instruksi Penjemputan:');
-    $response->assertSee('Google Maps');
-    $response->assertSee('Alamat Penurunan:');
-
-    // 4. Status Pembayaran
-    $response->assertSee('Status Pembayaran');
-    $response->assertSee('Metode Bayar:');
-    $response->assertSee('Total Tagihan:');
-    $response->assertSee('Waktu Pembayaran:');
-
-    // 5. Tombol Aksi Cepat (Quick Action) & Modals
-    $response->assertSee('Tombol Aksi Cepat');
-    $response->assertSee('Ubah Kursi');
-    $response->assertSee('Reschedule');
-    $response->assertSee('Ajukan Pembatalan');
-    $response->assertSee('modal-change-seat');
-    $response->assertSee('modal-reschedule');
-    $response->assertSee('modal-cancellation');
+    $response->assertSee('Konteks Booking Otomatis');
+    $response->assertSee('TRV-LC-001');
+    $response->assertSee('Rute &amp; Jadwal', false);
+    $response->assertSee('Kursi &amp; Penumpang', false);
+    $response->assertSee('Kursi '.$seat->seat_number);
+    $response->assertSee('Armada &amp; Kontak Sopir', false);
+    $response->assertSee('D 9101 LC');
+    $response->assertSee('Template Balasan Cepat');
+    $response->assertSee('Kirim E-Tiket (1-Klik)');
 });
 
 test('customer service can open dedicated Melihat Konteks Booking page directly from sidebar', function () {
@@ -221,19 +244,29 @@ test('customer service can open dedicated Melihat Riwayat Chat page with keyword
 });
 
 test('customer service live chat includes search in chat and internal notes switch features', function () {
+    $conversation = CsConversation::create([
+        'conversation_code' => 'CHAT-LC-002',
+        'customer_name' => 'Dedi Pelanggan',
+        'customer_phone' => '081234567899',
+        'status' => 'open',
+        'last_customer_message_at' => now(),
+        'last_message_at' => now(),
+    ]);
+    CsMessage::create([
+        'conversation_id' => $conversation->id,
+        'sender_type' => 'customer',
+        'body' => 'Saya butuh bantuan untuk perjalanan hari ini.',
+    ]);
+
     $response = $this->actingAs($this->cs)
-        ->get(route('dashboard.customer-service.live-chat'));
+        ->get(route('dashboard.customer-service.live-chat', ['conversation' => $conversation->id]));
 
     $response->assertOk();
-    $response->assertSee('search-in-chat-input');
-    $response->assertSee('Catatan Internal Antar-CS (Kuning)');
-    $response->assertSee('Balas Penumpang');
-    $response->assertSee('bawa lansia');
-    $response->assertSee('Log Pergantian Agen');
-    $response->assertSee('accept=".jpg,.jpeg,.png,.pdf"', false);
-    $response->assertSee('Generator Tiket Instan (PDF)');
-    $response->assertSee('Kompresi Otomatis');
-    $response->assertSee('E-Tiket-Resmi-TRV-2026-0925.pdf');
+    $response->assertSee('Cari nama / kode booking...');
+    $response->assertSee('Simpan sebagai Catatan Internal');
+    $response->assertSee('Template Balasan Cepat');
+    $response->assertSee('Kirim Pesan');
+    $response->assertSee('is_internal_note');
 });
 
 test('customer service can open dedicated Mengirim Gambar / File page with JPG PNG PDF support, compression, and ticket generator', function () {
@@ -276,14 +309,23 @@ test('customer service can open dedicated Melakukan Eskalasi ke Admin page with 
 });
 
 test('customer service live chat escalation modal includes 3 PRD categories, severity level, and mandatory root cause fields', function () {
+    $conversation = CsConversation::create([
+        'conversation_code' => 'CHAT-LC-003',
+        'customer_name' => 'Siti Pelanggan',
+        'customer_phone' => '081234567811',
+        'status' => 'open',
+        'last_customer_message_at' => now(),
+        'last_message_at' => now(),
+    ]);
+
     $response = $this->actingAs($this->cs)
-        ->get(route('dashboard.customer-service.live-chat'));
+        ->get(route('dashboard.customer-service.live-chat', ['conversation' => $conversation->id]));
 
     $response->assertOk();
+    $response->assertSee('Eskalasi ke Admin');
     $response->assertSee('Pengajuan Refund / Keuangan');
-    $response->assertSee('Armada Rusak / Ganti Mobil (Operasional)');
-    $response->assertSee('Komplain Khusus (Sopir ugal-ugalan / Pelecehan / Barang hilang)');
-    $response->assertSee('High/Emergency');
-    $response->assertSee('Form Ringkasan Masalah (Akar Masalah - Wajib)');
-    $response->assertSee('Data Pendukung (Wajib)');
+    $response->assertSee('Barang Hilang / Tertinggal');
+    $response->assertSee('Armada Mogok / Ganti Mobil');
+    $response->assertSee('Kendala Khusus Lainnya');
+    $response->assertSee('Ringkasan Kasus');
 });

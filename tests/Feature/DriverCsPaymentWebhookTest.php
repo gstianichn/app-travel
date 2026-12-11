@@ -580,7 +580,7 @@ test('daftar kanal pembayaran: JSON daftar kanal', function () {
 test('charge dari sesi pemilik: data VA/QR dikembalikan', function () {
     $user = $this->ownerUser;
     $schedule = ($this->makeSchedule)();
-    $data = ($this->makePaidBooking)($user, $schedule, ['1']);
+    $data = ($this->makePendingBooking)($user, $schedule, ['1']);
     $booking = $data['booking'];
 
     $response = $this->actingAs($user)->postJson(route('api.payment.charge'), [

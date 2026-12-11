@@ -138,7 +138,7 @@ test('2. halaman lupa password menampilkan opsi masuk Google dan menangani statu
     $page = $this->get(route('password.request'));
     $page->assertOk()
         ->assertSee('Masuk dengan Akun Google')
-        ->assertSee('Kirim Tautan ke Gmail');
+        ->assertSee('Kirim Kode OTP');
 
     // User nonaktif ditolak reset password
     $inactive = User::factory()->create([
@@ -150,12 +150,13 @@ test('2. halaman lupa password menampilkan opsi masuk Google dan menangani statu
     $this->post(route('password.email'), ['email' => 'nonaktif@gmail.com'])
         ->assertSessionHasErrors('email');
 
-    // User aktif berhasil membuat token reset + informasi status mailer & preview URL
+    // User aktif berhasil mengirim kode OTP reset password (tanpa bocor ke session preview)
     $response = $this->post(route('password.email'), ['email' => $this->user->email]);
     $response->assertRedirect();
     $response->assertSessionHas('status');
-    $response->assertSessionHas('reset_email_sent_to', $this->user->email);
-    $response->assertSessionHas('reset_preview_url');
+    $response->assertSessionHas('reset_email', $this->user->email);
+    $response->assertSessionHas('otp_sent_to', $this->user->email);
+    $response->assertSessionMissing('reset_preview_url');
 });
 
 test('3. modal persetujuan refund admin memiliki tombol kirim persetujuan yang terlihat jelas dan dapat menyetujui refund', function () {
@@ -227,8 +228,8 @@ test('6. alur staff pool: pemesanan offline loket, sinkron kursi real-time, dan 
     // 1. Beranda & halaman pemesanan loket staff pool dapat diakses
     $this->actingAs($this->staff)->get(route('dashboard.admin-biasa.index'))
         ->assertOk()
-        ->assertSee('Alur Customer Online (Website / Aplikasi)')
-        ->assertSee('Alur Customer Offline (Loket / WA / Telepon)')
+        ->assertSee('Panduan Customer Online (Website / Aplikasi)')
+        ->assertSee('Panduan Customer Offline (Kasir Loket)')
         ->assertSee('Input Pesanan Offline (Loket)');
 
     $this->actingAs($this->staff)->get(route('dashboard.admin-biasa.offline-booking'))

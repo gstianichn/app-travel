@@ -2665,10 +2665,10 @@ class AdminDashboardController extends Controller
             'proof_image_url' => ['nullable', 'string', 'max:500'],
             'bank_name' => ['nullable', 'string', 'max:100'],
             'account_name' => ['nullable', 'string', 'max:100'],
-            'account_number' => ['nullable', 'string', 'max:50', 'regex:/^[0-9]*$/'],
+            'account_number' => ['nullable', 'string', 'max:50', 'regex:/^[0-9\s\-]*$/'],
             'notes' => ['nullable', 'string', 'max:500'],
         ], [
-            'account_number.regex' => 'Nomor rekening hanya boleh berisi angka.',
+            'account_number.regex' => 'Nomor rekening hanya boleh berisi angka, spasi, atau tanda hubung.',
         ]);
 
         if ($request->hasFile('proof_image')) {

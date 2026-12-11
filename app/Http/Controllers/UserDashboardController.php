@@ -646,11 +646,12 @@ class UserDashboardController extends Controller
             'passengers.*.special_request' => ['nullable', 'string', 'max:255'],
             'promo_code' => ['nullable', 'string'],
             'notes' => ['nullable', 'string', 'max:500'],
-            'payment_channel' => ['nullable', 'string', 'in:bca,mandiri,bni,bri,bsi,seabank,qris,gopay,shopeepay'],
+            'payment_channel' => ['required', 'string', 'in:bca,mandiri,bni,bri,bsi,seabank,qris,gopay,shopeepay'],
             'payment_category' => ['nullable', 'string', 'in:va,qris,ewallet'],
         ], [
             'booker_phone.regex' => 'Nomor HP pemesan hanya boleh berisi angka (minimal 8 digit).',
             'passengers.*.phone.regex' => 'Nomor HP penumpang hanya boleh berisi angka (minimal 8 digit).',
+            'payment_channel.required' => 'Silakan pilih metode pembayaran terlebih dahulu.',
         ]);
 
         // Tolak / redirect jika booking sudah lunas (mencegah reset status bayar ke pending)
@@ -741,7 +742,8 @@ class UserDashboardController extends Controller
         }
 
         // Inisiasi charge transaksi ke Midtrans Payment Gateway
-        $channel = $request->input('payment_channel') ?: 'bca';
+        $availableChannels = array_keys(MidtransService::getAvailableChannels());
+        $channel = $request->input('payment_channel') ?: ($availableChannels[0] ?? 'bca');
         $midtransService = app(MidtransService::class);
         $chargeResponse = $midtransService->charge($booking, $channel);
         $this->applyMidtransChargeToPayment($booking, $chargeResponse, $channel);

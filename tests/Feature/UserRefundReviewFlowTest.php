@@ -2,6 +2,7 @@
 
 use App\Models\Booking;
 use App\Models\Location;
+use App\Models\Payment;
 use App\Models\Refund;
 use App\Models\Route;
 use App\Models\Schedule;
@@ -194,8 +195,16 @@ test('ajukan refund dengan field bank atau rekening kosong menghasilkan error va
 });
 
 test('kirim ulasan menyimpan penilaian tiga aspek dan menghitung rata-rata', function () {
-    $schedule = createRefundReviewSchedule($this->route, $this->vehicle, Carbon::tomorrow()->setTime(9, 30));
+    $schedule = createRefundReviewSchedule($this->route, $this->vehicle, Carbon::yesterday()->setTime(9, 30));
     $booking = createRefundReviewBooking($this->user, $schedule, 'completed', 'TRV-REV-OK');
+    Payment::create([
+        'booking_id' => $booking->id,
+        'order_id' => 'ORD-REV-OK',
+        'payment_method' => 'Virtual Account BCA',
+        'gross_amount' => 125000,
+        'status' => 'paid',
+        'paid_at' => now()->subDay(),
+    ]);
 
     $this->actingAs($this->user)->post(route('dashboard.user.tiket.review', $booking), [
         'cleanliness_rating' => 4,
@@ -215,8 +224,16 @@ test('kirim ulasan menyimpan penilaian tiga aspek dan menghitung rata-rata', fun
 });
 
 test('kirim ulasan dengan nilai di luar batas dan komentar terlalu panjang menghasilkan error validasi', function () {
-    $schedule = createRefundReviewSchedule($this->route, $this->vehicle, Carbon::tomorrow()->setTime(9, 30));
+    $schedule = createRefundReviewSchedule($this->route, $this->vehicle, Carbon::yesterday()->setTime(9, 30));
     $booking = createRefundReviewBooking($this->user, $schedule, 'completed', 'TRV-REV-INVALID');
+    Payment::create([
+        'booking_id' => $booking->id,
+        'order_id' => 'ORD-REV-INVALID',
+        'payment_method' => 'Virtual Account BCA',
+        'gross_amount' => 125000,
+        'status' => 'paid',
+        'paid_at' => now()->subDay(),
+    ]);
 
     foreach ([0, 6] as $rating) {
         $this->actingAs($this->user)->post(route('dashboard.user.tiket.review', $booking), [

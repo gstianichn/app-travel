@@ -257,7 +257,7 @@ test('admin utama can access print ready report view', function () {
         ->get(route('dashboard.admin.laporan.export.pdf', ['tab' => 'financial']));
 
     $response->assertStatus(200);
-    $response->assertSee('TRAVEL TRANS UTAMA');
+    $response->assertSee('TRAVELKU (PT MADTIVE STUDIO INDONESIA)');
     $response->assertSee('LAPORAN REKONSILIASI KEUANGAN', false);
     $response->assertSee('Disiapkan Oleh:');
     $response->assertSee('Admin Utama Laporan Test');

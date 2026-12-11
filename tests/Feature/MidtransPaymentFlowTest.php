@@ -2,6 +2,7 @@
 
 use App\Mail\TicketIssuedMail;
 use App\Models\Booking;
+use App\Models\BookingPassenger;
 use App\Models\Location;
 use App\Models\Payment;
 use App\Models\Route;
@@ -719,4 +720,44 @@ test('repeated settlement webhooks issue one ticket and one email', function () 
 
     expect($booking->fresh()->ticket->ticket_number)->toBe($ticketNumber);
     Mail::assertSent(TicketIssuedMail::class, 1);
+});
+
+test('booking data page does not pre-select payment channel and requires manual selection before continuing', function () {
+    $booking = Booking::create([
+        'booking_code' => 'TRV-MANUAL-PAY',
+        'user_id' => $this->user->id,
+        'schedule_id' => $this->schedule->id,
+        'total_passenger' => 1,
+        'subtotal' => 150000,
+        'discount' => 0,
+        'total_price' => 150000,
+        'status' => 'pending',
+        'expired_at' => Carbon::now()->addMinutes(15),
+    ]);
+
+    $passenger = BookingPassenger::create([
+        'booking_id' => $booking->id,
+        'seat_id' => $this->vehicle->seats()->first()->id,
+        'name' => '',
+    ]);
+
+    $page = $this->actingAs($this->user)->get(route('dashboard.user.booking.data-penumpang', $booking));
+    $page->assertOk()
+        ->assertDontSee('name="payment_channel" value="bca" required class="mt-1 w-4 h-4 accent-[#0C5A3E]" checked', false)
+        ->assertSee(':disabled="remainingSeconds <= 0 || isSubmitting || !canSubmit"', false);
+
+    $this->actingAs($this->user)
+        ->post(route('dashboard.user.booking.save-passenger', $booking), [
+            'booker_name' => 'Budi Santoso',
+            'booker_phone' => '081234567890',
+            'booker_email' => 'budi@travel.test',
+            'passengers' => [
+                [
+                    'id' => $passenger->id,
+                    'name' => 'Budi Santoso',
+                    'phone' => '081234567890',
+                ],
+            ],
+        ])
+        ->assertSessionHasErrors('payment_channel');
 });

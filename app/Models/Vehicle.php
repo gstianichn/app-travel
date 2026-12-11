@@ -291,6 +291,10 @@ class Vehicle extends Model
             return;
         }
 
+        if (! $forceRecreate && $existingCount > 0 && BookingPassenger::whereIn('seat_id', $this->seats()->pluck('id'))->exists()) {
+            return;
+        }
+
         $this->seats()->delete();
 
         if ($capacity === 14) {

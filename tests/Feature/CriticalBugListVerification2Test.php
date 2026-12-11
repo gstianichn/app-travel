@@ -211,6 +211,7 @@ test('BUG-07 (USR-BK-14, USR-BK-15, USR-PR-05): voucher dompet diterapkan saat s
             ],
         ],
         'promo_code' => 'KOMPENSASI50',
+        'payment_channel' => 'bca',
     ]);
 
     $saveResponse->assertRedirect(route('dashboard.user.booking.pembayaran', $booking->id));

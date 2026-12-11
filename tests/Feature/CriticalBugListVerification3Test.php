@@ -627,6 +627,7 @@ test('BUG-19: saving passenger data or api charge on paid booking does not reset
                     'phone' => '081299990003',
                 ],
             ],
+            'payment_channel' => 'bca',
         ]
     );
 

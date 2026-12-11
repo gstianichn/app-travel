@@ -27,7 +27,7 @@ test('A1: user can view akun dashboard with initialized presets of saved passeng
     $response = $this->actingAs($this->user)->get(route('dashboard.user.user-akun'));
 
     $response->assertOk();
-    $response->assertSee('Daftar Penumpang Tersimpan');
+    $response->assertSee('Profil Saya');
     $response->assertSee('Dompet Voucher');
     $response->assertSee('Nomor WhatsApp CS belum diisi');
 

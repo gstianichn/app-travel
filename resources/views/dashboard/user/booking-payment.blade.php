@@ -217,7 +217,7 @@
     </section>
 
     {{-- Changing the method is inline, not a modal: it is a short list and the page stays readable around it --}}
-    <details class="rounded-xl border border-slate-300 bg-white">
+    <!-- <details class="rounded-xl border border-slate-300 bg-white">
         <summary class="cursor-pointer list-none flex items-center justify-between gap-3 min-h-11 px-6 py-4 font-bold text-slate-900">
             Ganti cara bayar
             <svg class="w-5 h-5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -236,7 +236,7 @@
             <p class="text-sm text-slate-600">Nomor bayar yang lama tidak berlaku lagi setelah diganti.</p>
             <button type="submit" class="lp-btn lp-btn--green">Pakai cara bayar ini</button>
         </form>
-    </details>
+    </details> -->
 
     @auth
         <p class="text-slate-600">Bisa ditinggal dulu. Pesanan ini ada di <a href="{{ route('dashboard.user.index') }}" class="font-semibold text-brand-700 underline underline-offset-2">Beranda</a> sampai batas waktu bayar.</p>

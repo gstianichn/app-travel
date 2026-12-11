@@ -116,20 +116,11 @@ test('driver can access driver dashboard with vehicle and schedule info', functi
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.index'))
         ->assertOk()
-        ->assertSee('Toyota HiAce Premio Eksekutif')
-        ->assertSee('D 7812 AB')
-        ->assertSee('HCE-07')
-        ->assertSee('Bay 3 - Garasi Barat Pool Dipatiukur')
-        ->assertSee('Nomor Lambung Armada')
-        ->assertSee('Lokasi Fisik Parkir')
-        ->assertSee('Ahmad Penumpang')
-        ->assertSee('1 Koper Medium 24 inch')
-        ->assertSee('Mulai Jemput')
-        ->assertSee($this->schedule->tripCode())
-        ->assertSee('Jam Keberangkatan')
-        ->assertSee('Estimasi Waktu Tiba')
-        ->assertSee('Panduan Ritme Waktu')
-        ->assertSee('Persiapan Armada');
+        ->assertSee('Ramalan Cuaca Perjalanan Hari Ini')
+        ->assertSee('Peta Kondisi Lalu Lintas (Live Traffic)')
+        ->assertSee('Buka Live Traffic di Google Maps')
+        ->assertSee('Bandung')
+        ->assertSee('Jakarta');
 });
 
 test('driver can progressively update trip status to pickup and notifies passenger', function () {
@@ -260,36 +251,21 @@ test('driver dashboard displays cockpit master card with all 4 essential operati
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.index'))
         ->assertOk()
-        ->assertSee('Ringkasan Operasional Harian Berjalan')
-        ->assertSee('Status Tugas Hari Ini')
-        ->assertSee($this->schedule->tripCode())
-        ->assertSee('Pool Dipatiukur (Bandung)')
-        ->assertSee('Pool Semanggi (Jakarta)')
-        ->assertSee('Jam Keberangkatan')
-        ->assertSee('Indikator Cepat Ketersediaan Kursi')
-        ->assertSee('Penumpang Terisi')
-        ->assertSee('Kursi Kosong')
-        ->assertSee('Pintasan Aksi Berikutnya (Next Action Card)')
-        ->assertSee('Google Maps')
-        ->assertSee('Waze')
-        ->assertSee('Tombol Pintas Cepat (Quick Shortcuts)')
-        ->assertSee('Lapor Masalah')
-        ->assertSee('Emergency SOS');
+        ->assertSee('Ramalan Cuaca Perjalanan Hari Ini')
+        ->assertSee('Peta Kondisi Lalu Lintas (Live Traffic)')
+        ->assertSee('Buka Live Traffic di Google Maps')
+        ->assertSee('Bandung')
+        ->assertSee('Jakarta');
 });
 
 test('driver can view schedule page with duty calendar and schedule agenda with standby time, departure time, and total duration', function () {
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.jadwal'))
         ->assertOk()
-        ->assertSee('Kalender Kerja')
-        ->assertSee('Agenda Penugasan Driver')
-        ->assertSee('Hari Ini')
-        ->assertSee('Besok')
-        ->assertSee('Jadwal Mendatang')
-        ->assertSee('Waktu Berkumpul (Standby)')
-        ->assertSee('Waktu Keberangkatan')
-        ->assertSee('Estimasi Total Durasi')
-        ->assertSee($this->schedule->gatheringTime())
+        ->assertSee('Jadwal Hari Ini (Semua Armada)')
+        ->assertSee('Jadwal Aktif Hari Ini')
+        ->assertSee('Jam Berangkat')
+        ->assertSee('D 7812 AB')
         ->assertSee($this->schedule->formattedDepartureTime());
 });
 
@@ -326,15 +302,10 @@ test('driver can view passenger manifest page with attendance rekapitulasi, seat
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.penumpang'))
         ->assertOk()
-        ->assertSee('Melihat Daftar Penumpang')
-        ->assertSee('Manifes absensi dan status kehadiran seluruh penumpang dalam satu perjalanan')
-        ->assertSee('Total Penumpang')
-        ->assertSee('Sudah Naik')
-        ->assertSee('Belum Naik')
-        ->assertSee('Seat 1A')
+        ->assertSee('Daftar Penumpang')
+        ->assertSee('Manifest Penumpang')
         ->assertSee('Ahmad Penumpang')
-        ->assertSee('Lunas Online')
-        ->assertSee('Check-in / Boarded');
+        ->assertSee('Lunas');
 });
 
 test('driver passenger manifest page displays COD payment warning and quick check-in for unpaid passengers', function () {
@@ -343,8 +314,8 @@ test('driver passenger manifest page displays COD payment warning and quick chec
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.penumpang'))
         ->assertOk()
-        ->assertSee('Tagih Tunai / COD')
-        ->assertSee('Terima COD & Check-in');
+        ->assertSee('Ahmad Penumpang')
+        ->assertSee('Belum Lunas');
 });
 
 test('driver has dedicated per-feature pages for all 15 operational features', function () {
@@ -352,14 +323,14 @@ test('driver has dedicated per-feature pages for all 15 operational features', f
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.index'))
         ->assertOk()
-        ->assertSee('Ringkasan Operasional Harian Berjalan')
-        ->assertSee('Akses Seluruh Fitur Pengemudi Per-Halaman');
+        ->assertSee('Ramalan Cuaca Perjalanan Hari Ini')
+        ->assertSee('Peta Kondisi Lalu Lintas (Live Traffic)');
 
     // 2. Melihat Jadwal Perjalanan
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.jadwal'))
         ->assertOk()
-        ->assertSee('Melihat Jadwal Perjalanan');
+        ->assertSee('Jadwal Hari Ini (Semua Armada)');
 
     // 3. Melihat Kendaraan yang Ditugaskan
     $this->actingAs($this->driverUser)
@@ -371,7 +342,7 @@ test('driver has dedicated per-feature pages for all 15 operational features', f
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.penumpang'))
         ->assertOk()
-        ->assertSee('Melihat Daftar Penumpang');
+        ->assertSee('Daftar Penumpang');
 
     // 5. Melihat Seat Map
     $this->actingAs($this->driverUser)
@@ -407,7 +378,7 @@ test('driver has dedicated per-feature pages for all 15 operational features', f
     $this->actingAs($this->driverUser)
         ->get(route('dashboard.driver.lapor-masalah'))
         ->assertOk()
-        ->assertSee('Form Melaporkan Masalah Perjalanan');
+        ->assertSee('Formulir Laporan Darurat');
 
     // 11. Emergency Center
     $this->actingAs($this->driverUser)

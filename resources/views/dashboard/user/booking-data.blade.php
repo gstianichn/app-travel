@@ -21,7 +21,7 @@
             'shopeepay' => ['ShopeePay', 'Dibuka di aplikasi Shopee'],
         ],
     ];
-    $selectedChannel = old('payment_channel', 'bca');
+    $selectedChannel = old('payment_channel');
     $inputClass = 'w-full min-h-12 rounded-lg border-[1.5px] border-[#7D7969] bg-white px-4 text-slate-900 focus:border-brand-500';
 @endphp
 
@@ -55,7 +55,7 @@
         </p>
     </div>
 
-    <form action="{{ route('dashboard.user.booking.save-passenger', $booking) }}" method="POST" id="form-booking-data" @submit="submitBookingData($event)" novalidate class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-8 items-start">
+    <form action="{{ route('dashboard.user.booking.save-passenger', $booking) }}" method="POST" id="form-booking-data" @input="validateCompleteness()" @change="validateCompleteness()" @submit="submitBookingData($event)" novalidate class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-8 items-start">
         @csrf
 
         <div class="space-y-10">
@@ -201,7 +201,7 @@
                             @foreach ($channels as $code => [$label, $hint])
                                 @continue(! isset($paymentChannels[$code]))
                                 <label class="flex items-start gap-3 min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-3 cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:border-brand-700 has-[:checked]:border-2 has-[:checked]:border-brand-700 has-[:checked]:bg-brand-50">
-                                    <input type="radio" name="payment_channel" value="{{ $code }}" class="mt-1 w-4 h-4 accent-[#0C5A3E]" @checked($selectedChannel === $code) @change="window.TravelFeedback?.playAction(false)">
+                                    <input type="radio" name="payment_channel" value="{{ $code }}" required class="mt-1 w-4 h-4 accent-[#0C5A3E]" @checked($selectedChannel === $code) @change="window.TravelFeedback?.playAction(false); validateCompleteness()">
                                     <span class="min-w-0">
                                         <img src="{{ asset('images/payments/'.$code.'.svg') }}" alt="" class="h-6 w-auto max-w-28 object-contain object-left mb-1.5" loading="lazy">
                                         <span class="block font-bold text-slate-900">{{ $label }}</span>
@@ -212,6 +212,10 @@
                         </div>
                     </fieldset>
                 @endforeach
+
+                @error('payment_channel')
+                    <p class="text-sm font-semibold text-rose-800">{{ $message }}</p>
+                @enderror
             </section>
         </div>
 
@@ -246,8 +250,8 @@
 
             <button type="submit"
                     id="btn-lanjut-pembayaran"
-                    class="lp-btn lp-btn--primary w-full inline-flex items-center justify-center gap-2.5"
-                    :disabled="remainingSeconds <= 0 || isSubmitting"
+                    class="lp-btn lp-btn--primary w-full inline-flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    :disabled="remainingSeconds <= 0 || isSubmitting || !canSubmit"
                     :aria-busy="isSubmitting.toString()">
                 <svg x-show="isSubmitting" x-cloak class="w-5 h-5 animate-spin text-current shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -255,6 +259,9 @@
                 </svg>
                 <span x-text="isSubmitting ? 'Memproses ke pembayaran...' : 'Lanjut ke pembayaran'">Lanjut ke pembayaran</span>
             </button>
+            <p x-show="!canSubmit && remainingSeconds > 0" class="text-xs text-slate-600 text-center">
+                Lengkapi data pemesan, nama penumpang, dan pilih metode pembayaran terlebih dahulu.
+            </p>
         </aside>
     </form>
 </div>
@@ -272,9 +279,12 @@ function bookingDataHandler(config) {
         promoMessage: '',
         promoSuccess: false,
         isSubmitting: false,
+        canSubmit: false,
         csrfToken: config.csrfToken,
 
         init() {
+            this.$nextTick(() => this.validateCompleteness());
+
             const timer = setInterval(() => {
                 this.remainingSeconds = Math.max(0, this.remainingSeconds - 1);
 
@@ -283,6 +293,31 @@ function bookingDataHandler(config) {
                     window.location.href = @js(auth()->check() ? route('dashboard.user.search', ['expired' => 1]) : route('search', ['expired' => 1]));
                 }
             }, 1000);
+        },
+
+        validateCompleteness() {
+            const form = document.getElementById('form-booking-data');
+            if (!form) {
+                this.canSubmit = false;
+                return;
+            }
+
+            const bookerName = form.querySelector('#booker_name');
+            const bookerPhone = form.querySelector('#booker_phone');
+            const bookerEmail = form.querySelector('#booker_email');
+            const passengerNames = Array.from(form.querySelectorAll('input[name^="passengers["][name$="][name]"]'));
+            const selectedPayment = form.querySelector('input[name="payment_channel"]:checked');
+
+            const isBookerValid = Boolean(
+                bookerName && bookerName.value.trim().length > 0 &&
+                bookerPhone && /^[0-9]{8,20}$/.test(bookerPhone.value.trim()) &&
+                bookerEmail && bookerEmail.value.trim().length > 0 && bookerEmail.checkValidity()
+            );
+
+            const arePassengersValid = passengerNames.length > 0 && passengerNames.every((input) => input.value.trim().length > 0);
+            const hasPaymentMethod = Boolean(selectedPayment && selectedPayment.value);
+
+            this.canSubmit = isBookerValid && arePassengersValid && hasPaymentMethod;
         },
 
         formatTimer(totalSeconds) {
@@ -308,11 +343,17 @@ function bookingDataHandler(config) {
             }
             window.TravelFeedback?.playAction(false);
             window.TravelFeedback?.toast(`Data penumpang "${name}" berhasil diisi.`, 'success', 'Data Terisi');
+            this.validateCompleteness();
         },
 
         submitBookingData(event) {
-            if (this.isSubmitting) {
+            this.validateCompleteness();
+            if (this.isSubmitting || !this.canSubmit) {
                 event.preventDefault();
+                if (!this.isSubmitting) {
+                    window.TravelFeedback?.playWarning();
+                    window.TravelFeedback?.toast('Mohon lengkapi data pemesan, nama seluruh penumpang, dan pilih metode pembayaran terlebih dahulu.', 'error', 'Data Belum Lengkap');
+                }
                 return;
             }
 
