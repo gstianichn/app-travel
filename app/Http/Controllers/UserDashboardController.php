@@ -20,6 +20,7 @@ use App\Models\TripReview;
 use App\Models\User;
 use App\Models\UserVoucher;
 use App\Notifications\BookingStatusNotification;
+use App\Notifications\DriverOperationalNotification;
 use App\Notifications\OperationalInfoNotification;
 use App\Notifications\TripReminderNotification;
 use App\Services\BookingAccess;
@@ -637,20 +638,24 @@ class UserDashboardController extends Controller
 
         $validated = $request->validate([
             'booker_name' => ['required', 'string', 'max:150'],
-            'booker_phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'booker_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'booker_email' => ['required', 'email', 'max:150'],
             'passengers' => ['required', 'array'],
             'passengers.*.id' => ['required', 'integer', 'exists:booking_passengers,id'],
             'passengers.*.name' => ['required', 'string', 'max:150'],
-            'passengers.*.phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'passengers.*.phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'passengers.*.special_request' => ['nullable', 'string', 'max:255'],
             'promo_code' => ['nullable', 'string'],
             'notes' => ['nullable', 'string', 'max:500'],
             'payment_channel' => ['required', 'string', 'in:bca,mandiri,bni,bri,bsi,seabank,qris,gopay,shopeepay'],
             'payment_category' => ['nullable', 'string', 'in:va,qris,ewallet'],
         ], [
-            'booker_phone.regex' => 'Nomor HP pemesan hanya boleh berisi angka (minimal 8 digit).',
-            'passengers.*.phone.regex' => 'Nomor HP penumpang hanya boleh berisi angka (minimal 8 digit).',
+            'booker_phone.regex' => 'Nomor telepon pemesan tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'booker_phone.min' => 'Nomor telepon pemesan minimal 11 digit angka.',
+            'booker_phone.max' => 'Nomor telepon pemesan maksimal 13 digit angka.',
+            'passengers.*.phone.regex' => 'Nomor telepon penumpang tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'passengers.*.phone.min' => 'Nomor telepon penumpang minimal 11 digit angka.',
+            'passengers.*.phone.max' => 'Nomor telepon penumpang maksimal 13 digit angka.',
             'payment_channel.required' => 'Silakan pilih metode pembayaran terlebih dahulu.',
         ]);
 
@@ -1850,11 +1855,11 @@ class UserDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'nik' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'is_primary' => ['nullable', 'boolean'],
         ], [
             'nik.regex' => 'Nomor Identitas Kependudukan (NIK) harus terdiri dari 16 digit angka.',
-            'phone.regex' => 'Nomor HP hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user = $request->user();
@@ -1886,11 +1891,11 @@ class UserDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'nik' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'is_primary' => ['nullable', 'boolean'],
         ], [
             'nik.regex' => 'Nomor Identitas Kependudukan (NIK) harus terdiri dari 16 digit angka.',
-            'phone.regex' => 'Nomor HP hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $isPrimary = $request->boolean('is_primary');
@@ -2076,9 +2081,9 @@ class UserDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['sometimes', 'required', 'string', 'email', 'max:255', 'unique:users,email,'.$user->id],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
         ], [
-            'phone.regex' => 'Nomor HP hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user->update($validated);
@@ -2541,6 +2546,8 @@ class UserDashboardController extends Controller
             'body' => trim($validated['message']),
         ]);
 
+        $this->notifyCsOfCustomerMessage($conversation, trim($validated['message']), true);
+
         return redirect()
             ->route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
             ->with('success', 'Pesan Anda telah terkirim ke Customer Service TravelKu.');
@@ -2583,8 +2590,41 @@ class UserDashboardController extends Controller
             'last_message_at' => $now,
         ]);
 
+        $this->notifyCsOfCustomerMessage($conversation, trim($validated['message']), false);
+
         return redirect()
             ->route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
             ->with('success', 'Pesan terkirim ke Customer Service.');
+    }
+
+    /**
+     * Kirim notifikasi ke seluruh akun Customer Service saat penumpang meminta bantuan atau mengirim pesan.
+     */
+    private function notifyCsOfCustomerMessage(CsConversation $conversation, string $messageBody, bool $isNewConversation): void
+    {
+        $csAgents = User::query()
+            ->whereIn('role', ['cs', 'customer_service'])
+            ->get();
+
+        $customerName = $conversation->customer_name ?: 'Penumpang';
+        $bookingRef = $conversation->booking?->booking_code ? " (Booking {$conversation->booking->booking_code})" : '';
+        $title = $isNewConversation
+            ? "Bantuan Baru dari {$customerName}{$bookingRef}"
+            : "Pesan Baru dari {$customerName}{$bookingRef}";
+
+        foreach ($csAgents as $agent) {
+            $agent->notify(new DriverOperationalNotification(
+                title: $title,
+                message: Str::limit($messageBody, 150),
+                statusType: 'cs_customer_message',
+                deepLinkUrl: route('dashboard.customer-service.live-chat', ['conversation' => $conversation->id]),
+                actionLabel: 'Buka Live Chat',
+                meta: [
+                    'conversation_id' => $conversation->id,
+                    'conversation_code' => $conversation->conversation_code,
+                    'customer_name' => $customerName,
+                ],
+            ));
+        }
     }
 }

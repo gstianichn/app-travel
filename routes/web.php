@@ -484,6 +484,16 @@ Route::middleware(['auth', 'role:admin_utama,admin'])
             'eskalasiUpdate',
         ])->name('dashboard.admin.eskalasi.update');
 
+        Route::get('/notifications/poll', [
+            AdminDashboardController::class,
+            'pollNotifications',
+        ])->name('dashboard.admin.notifications.poll');
+
+        Route::post('/notifications/read', [
+            AdminDashboardController::class,
+            'markNotificationsRead',
+        ])->name('dashboard.admin.notifications.read');
+
         /*
         |--------------------------------------------------------------------------
         | Laporan (Rekonsiliasi Pembukuan, Keterisian Kursi, Manifes, & Refund)
@@ -924,6 +934,16 @@ Route::middleware(['auth', 'role:cs,customer_service'])
             CustomerServiceDashboardController::class,
             'escalateConversation',
         ])->name('dashboard.customer-service.live-chat.escalate');
+
+        Route::get('/customer-service/notifications/poll', [
+            CustomerServiceDashboardController::class,
+            'pollNotifications',
+        ])->name('dashboard.customer-service.notifications.poll');
+
+        Route::post('/customer-service/notifications/read', [
+            CustomerServiceDashboardController::class,
+            'markNotificationsRead',
+        ])->name('dashboard.customer-service.notifications.read');
 
         Route::get('/customer-service/booking-context', [
             CustomerServiceDashboardController::class,

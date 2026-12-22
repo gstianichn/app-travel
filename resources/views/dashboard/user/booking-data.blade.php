@@ -105,9 +105,9 @@
                         @enderror
                     </div>
                     <div class="space-y-1.5">
-                        <label for="booker_phone" class="block font-semibold text-slate-800">Nomor HP (WhatsApp) <span class="text-xs font-normal text-slate-500">(angka saja)</span></label>
-                        <input type="tel" id="booker_phone" name="booker_phone" required maxlength="20" autocomplete="tel" inputmode="numeric" pattern="[0-9]*"
-                               oninput="this.value = this.value.replace(/[^0-9]/g, '')"
+                        <label for="booker_phone" class="block font-semibold text-slate-800">Nomor HP (WhatsApp) <span class="text-xs font-normal text-slate-500">(diawali 08, 11–13 digit)</span></label>
+                        <input type="tel" id="booker_phone" name="booker_phone" required minlength="11" maxlength="13" autocomplete="tel" inputmode="numeric" pattern="08[0-9]{9,11}"
+                               oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 13)"
                                value="{{ old('booker_phone', $booking->contact_phone ?? $account?->phone) }}"
                                placeholder="08xxxxxxxxxx"
                                @error('booker_phone') aria-invalid="true" aria-describedby="booker_phone-error" @enderror
@@ -168,9 +168,9 @@
                                            class="{{ $inputClass }}">
                                 </div>
                                 <div class="space-y-1.5">
-                                    <label for="p_phone_{{ $passenger->id }}" class="block font-semibold text-slate-800">Nomor HP <span class="font-normal text-slate-600">(angka saja, boleh kosong)</span></label>
-                                    <input type="tel" name="passengers[{{ $index }}][phone]" id="p_phone_{{ $passenger->id }}" maxlength="20" inputmode="numeric" pattern="[0-9]*"
-                                           oninput="this.value = this.value.replace(/[^0-9]/g, '')"
+                                    <label for="p_phone_{{ $passenger->id }}" class="block font-semibold text-slate-800">Nomor HP <span class="font-normal text-slate-600">(diawali 08, 11–13 digit, boleh kosong)</span></label>
+                                    <input type="tel" name="passengers[{{ $index }}][phone]" id="p_phone_{{ $passenger->id }}" minlength="11" maxlength="13" inputmode="numeric" pattern="08[0-9]{9,11}"
+                                           oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 13)"
                                            value="{{ old('passengers.'.$index.'.phone', $passenger->phone) }}"
                                            placeholder="08xxxxxxxxxx"
                                            class="{{ $inputClass }}">
@@ -306,15 +306,19 @@ function bookingDataHandler(config) {
             const bookerPhone = form.querySelector('#booker_phone');
             const bookerEmail = form.querySelector('#booker_email');
             const passengerNames = Array.from(form.querySelectorAll('input[name^="passengers["][name$="][name]"]'));
+            const passengerPhones = Array.from(form.querySelectorAll('input[name^="passengers["][name$="][phone]"]'));
             const selectedPayment = form.querySelector('input[name="payment_channel"]:checked');
+            const phoneRegex = /^08[0-9]{9,11}$/;
 
             const isBookerValid = Boolean(
                 bookerName && bookerName.value.trim().length > 0 &&
-                bookerPhone && /^[0-9]{8,20}$/.test(bookerPhone.value.trim()) &&
+                bookerPhone && phoneRegex.test(bookerPhone.value.trim()) &&
                 bookerEmail && bookerEmail.value.trim().length > 0 && bookerEmail.checkValidity()
             );
 
-            const arePassengersValid = passengerNames.length > 0 && passengerNames.every((input) => input.value.trim().length > 0);
+            const arePassengersValid = passengerNames.length > 0
+                && passengerNames.every((input) => input.value.trim().length > 0)
+                && passengerPhones.every((input) => input.value.trim() === '' || phoneRegex.test(input.value.trim()));
             const hasPaymentMethod = Boolean(selectedPayment && selectedPayment.value);
 
             this.canSubmit = isBookerValid && arePassengersValid && hasPaymentMethod;

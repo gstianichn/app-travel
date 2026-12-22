@@ -24,6 +24,7 @@ use App\Models\Vehicle;
 use App\Notifications\BookingStatusNotification;
 use App\Notifications\DriverOperationalNotification;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -53,21 +54,67 @@ class AdminDashboardController extends Controller
             ->take(5)
             ->get();
 
-        // 1. Metrik Utama Hari Ini
+        // 1. Metrik Utama Hari Ini & Total Pendapatan Semua Transaksi Masuk
         $today = now()->startOfDay();
+        $tomorrow = now()->addDay()->startOfDay();
 
-        $ticketsSoldToday = Booking::whereDate('created_at', $today)
-            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-            ->sum('total_passenger');
-        if ($ticketsSoldToday <= 0) {
-            $ticketsSoldToday = Booking::whereDate('created_at', $today)
-                ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-                ->count();
+        $paidBookingStatuses = ['Paid', 'Confirmed', 'paid', 'confirmed', 'success', 'Success', 'lunas', 'Lunas', 'completed', 'Completed'];
+        $paidPaymentStatuses = ['paid', 'Paid', 'success', 'Success', 'settlement', 'Settlement', 'lunas', 'Lunas'];
+        $excludedBookingStatuses = ['cancelled', 'Cancelled', 'batal', 'Batal', 'expired', 'Expired', 'failed', 'Failed'];
+
+        $paidBookingsQuery = Booking::query()
+            ->where(function ($q) use ($paidBookingStatuses, $paidPaymentStatuses) {
+                $q->whereIn('status', $paidBookingStatuses)
+                    ->orWhereHas('payment', fn ($pq) => $pq->whereIn('status', $paidPaymentStatuses));
+            })
+            ->whereNotIn('status', $excludedBookingStatuses);
+
+        $totalRevenue = (float) (clone $paidBookingsQuery)->sum('total_price');
+        $totalPaidTransactions = (clone $paidBookingsQuery)->count();
+        $totalTicketsSold = (int) (clone $paidBookingsQuery)->sum('total_passenger');
+        if ($totalTicketsSold <= 0) {
+            $totalTicketsSold = $totalPaidTransactions;
         }
 
-        $revenueToday = Booking::whereDate('created_at', $today)
-            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-            ->sum('total_price');
+        $todayPaidQuery = (clone $paidBookingsQuery)
+            ->where(function ($q) use ($today) {
+                $q->whereDate('created_at', $today)
+                    ->orWhereHas('payment', fn ($pq) => $pq->whereDate('paid_at', $today));
+            });
+
+        $ticketsSoldToday = (clone $todayPaidQuery)->sum('total_passenger');
+        if ($ticketsSoldToday <= 0) {
+            $ticketsSoldToday = (clone $todayPaidQuery)->count();
+        }
+
+        $revenueToday = (float) (clone $todayPaidQuery)->sum('total_price');
+
+        // Booking & Daftar Penumpang Hari Ini dan Besok (berdasarkan tanggal keberangkatan)
+        $bookingRelations = [
+            'passengers.seat',
+            'schedule.route.origin',
+            'schedule.route.destination',
+            'schedule.vehicle',
+            'user',
+            'payment',
+        ];
+
+        $todayBookings = Booking::with($bookingRelations)
+            ->whereNotIn('status', $excludedBookingStatuses)
+            ->whereHas('schedule', fn ($q) => $q->whereDate('departure_date', $today))
+            ->get()
+            ->sortBy(fn (Booking $b) => (string) ($b->schedule?->departure_time ?? '99:99'))
+            ->values();
+
+        $tomorrowBookings = Booking::with($bookingRelations)
+            ->whereNotIn('status', $excludedBookingStatuses)
+            ->whereHas('schedule', fn ($q) => $q->whereDate('departure_date', $tomorrow))
+            ->get()
+            ->sortBy(fn (Booking $b) => (string) ($b->schedule?->departure_time ?? '99:99'))
+            ->values();
+
+        $todayPassengerCount = $todayBookings->sum(fn (Booking $b) => max($b->passengers->count(), (int) $b->total_passenger));
+        $tomorrowPassengerCount = $tomorrowBookings->sum(fn (Booking $b) => max($b->passengers->count(), (int) $b->total_passenger));
 
         // Jumlah armada yang dijadwalkan jalan hari ini
         $activeFleetCount = Schedule::whereDate('departure_date', $today)
@@ -127,7 +174,14 @@ class AdminDashboardController extends Controller
                 'totalBookings',
                 'recentUsers',
                 'ticketsSoldToday',
+                'totalTicketsSold',
                 'revenueToday',
+                'totalRevenue',
+                'totalPaidTransactions',
+                'todayBookings',
+                'tomorrowBookings',
+                'todayPassengerCount',
+                'tomorrowPassengerCount',
                 'activeFleetCount',
                 'emptySeatsToday',
                 'upcomingSchedules',
@@ -339,7 +393,9 @@ class AdminDashboardController extends Controller
                 'nullable',
                 'string',
                 'max:20',
-                'regex:/^[0-9]{8,20}$/',
+                'min:11',
+                'max:13',
+                'regex:/^08[0-9]{9,11}$/',
             ],
 
             'password' => [
@@ -516,7 +572,9 @@ class AdminDashboardController extends Controller
                 'nullable',
                 'string',
                 'max:20',
-                'regex:/^[0-9]{8,20}$/',
+                'min:11',
+                'max:13',
+                'regex:/^08[0-9]{9,11}$/',
             ],
 
             'role' => [
@@ -827,7 +885,7 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'branch' => ['required', 'string', 'max:255'],
             'position' => ['nullable', 'string', 'max:255'],
             'access_code' => ['nullable', 'string', 'max:50'],
@@ -840,7 +898,7 @@ class AdminDashboardController extends Controller
             'email.email' => 'Format email tidak valid.',
             'email.unique' => 'Email ini sudah terdaftar pada sistem.',
             'phone.required' => 'Nomor kontak / WhatsApp wajib diisi.',
-            'phone.regex' => 'Nomor HP staf hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'branch.required' => 'Penempatan cabang / loket wajib dipilih.',
             'password.required' => 'Kata sandi akun wajib diisi.',
             'password.min' => 'Kata sandi minimal 8 karakter.',
@@ -918,7 +976,7 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($staff->id)],
-            'phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'branch' => ['required', 'string', 'max:255'],
             'position' => ['nullable', 'string', 'max:255'],
             'access_code' => ['nullable', 'string', 'max:50'],
@@ -931,7 +989,7 @@ class AdminDashboardController extends Controller
             'email.required' => 'Alamat email wajib diisi.',
             'email.unique' => 'Email ini sudah digunakan oleh akun lain.',
             'phone.required' => 'Nomor kontak / WhatsApp wajib diisi.',
-            'phone.regex' => 'Nomor HP staf hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'branch.required' => 'Penempatan cabang / loket wajib dipilih.',
             'access_code.max' => 'Kode akses maksimal 50 karakter.',
             'status.required' => 'Status kepegawaian wajib ditentukan.',
@@ -1121,14 +1179,14 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'password' => ['required', 'string', 'min:8'],
             'access_code' => ['nullable', 'string', 'max:50'],
             'license_number' => ['required', 'string', 'max:50', 'unique:drivers,license_number'],
             'license_type' => ['required', 'string', 'max:50'],
             'license_expired_at' => ['required', 'date'],
             'emergency_contact_name' => ['required', 'string', 'max:255'],
-            'emergency_contact_phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'emergency_contact_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'emergency_contact_relation' => ['required', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -1139,7 +1197,7 @@ class AdminDashboardController extends Controller
             'email.required' => 'Alamat email login wajib diisi.',
             'email.unique' => 'Alamat email ini sudah terdaftar.',
             'phone.required' => 'Nomor WhatsApp pengemudi wajib diisi.',
-            'phone.regex' => 'Nomor WhatsApp pengemudi hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor WhatsApp pengemudi tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'password.required' => 'Kata sandi login wajib diisi.',
             'password.min' => 'Kata sandi minimal 8 karakter.',
             'license_number.required' => 'Nomor SIM wajib diisi.',
@@ -1148,7 +1206,7 @@ class AdminDashboardController extends Controller
             'license_expired_at.required' => 'Masa berlaku SIM wajib diisi.',
             'emergency_contact_name.required' => 'Nama kontak darurat keluarga wajib diisi.',
             'emergency_contact_phone.required' => 'Nomor telepon kontak darurat wajib diisi.',
-            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat hanya boleh berisi angka (8-20 digit).',
+            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'emergency_contact_relation.required' => 'Hubungan kontak darurat keluarga wajib diisi.',
             'status.required' => 'Status kerja pengemudi wajib ditentukan.',
             'photo.image' => 'File foto harus berupa gambar valid.',
@@ -1282,14 +1340,14 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
-            'phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'password' => ['nullable', 'string', 'min:8'],
             'access_code' => ['nullable', 'string', 'max:50'],
             'license_number' => ['required', 'string', 'max:50', Rule::unique('drivers', 'license_number')->ignore($driver->id)],
             'license_type' => ['required', 'string', 'max:50'],
             'license_expired_at' => ['required', 'date'],
             'emergency_contact_name' => ['required', 'string', 'max:255'],
-            'emergency_contact_phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'emergency_contact_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'emergency_contact_relation' => ['required', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -1299,13 +1357,13 @@ class AdminDashboardController extends Controller
             'name.required' => 'Nama lengkap pengemudi wajib diisi.',
             'email.required' => 'Alamat email login wajib diisi.',
             'phone.required' => 'Nomor WhatsApp pengemudi wajib diisi.',
-            'phone.regex' => 'Nomor WhatsApp pengemudi hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor WhatsApp pengemudi tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'license_number.required' => 'Nomor SIM wajib diisi.',
             'license_type.required' => 'Jenis SIM wajib dipilih.',
             'license_expired_at.required' => 'Masa berlaku SIM wajib diisi.',
             'emergency_contact_name.required' => 'Nama kontak darurat keluarga wajib diisi.',
             'emergency_contact_phone.required' => 'Nomor telepon kontak darurat wajib diisi.',
-            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat hanya boleh berisi angka (8-20 digit).',
+            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'emergency_contact_relation.required' => 'Hubungan kontak darurat keluarga wajib diisi.',
             'status.required' => 'Status kerja pengemudi wajib ditentukan.',
             'photo.image' => 'File foto harus berupa gambar valid.',
@@ -1878,16 +1936,16 @@ class AdminDashboardController extends Controller
             'selected_seats' => ['required', 'array', 'min:1'],
             'selected_seats.*' => ['integer', 'exists:seats,id'],
             'customer_name' => ['required', 'string', 'max:100'],
-            'customer_phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'customer_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'customer_email' => ['nullable', 'email', 'max:100'],
             'source' => ['required', Rule::in(['walk_in', 'whatsapp', 'phone'])],
             'payment_method' => ['required', Rule::in(['Cash', 'Transfer Bank', 'QRIS'])],
             'payment_status' => ['required', Rule::in(['paid', 'pending'])],
             'notes' => ['nullable', 'string', 'max:500'],
             'passengers' => ['nullable', 'array'],
-            'passengers.*.phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'passengers.*.phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
         ], [
-            'customer_phone.regex' => 'Nomor HP pemesan hanya boleh berisi angka (8-20 digit).',
+            'customer_phone.regex' => 'Nomor telepon pemesan tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'passengers.*.phone.regex' => 'Nomor HP penumpang hanya boleh berisi angka (8-20 digit).',
         ]);
 
@@ -4737,5 +4795,56 @@ class AdminDashboardController extends Controller
                 ],
             ));
         }
+    }
+
+    /**
+     * Polling notifikasi real-time untuk Admin Utama (termasuk eskalasi dari CS).
+     */
+    public function pollNotifications(): JsonResponse
+    {
+        /** @var User $admin */
+        $admin = Auth::user();
+
+        $notifications = $admin->notifications()
+            ->latest()
+            ->take(10)
+            ->get()
+            ->map(fn ($n) => [
+                'id' => $n->id,
+                'title' => (string) ($n->data['title'] ?? 'Notifikasi Baru'),
+                'message' => (string) ($n->data['message'] ?? ''),
+                'url' => (string) ($n->data['deep_link_url'] ?? route('dashboard.admin.eskalasi.index')),
+                'action_label' => (string) ($n->data['action_label'] ?? 'Lihat'),
+                'status_type' => (string) ($n->data['status_type'] ?? 'info'),
+                'read' => $n->read_at !== null,
+                'time_ago' => $n->created_at?->diffForHumans() ?? 'Baru saja',
+            ])
+            ->values();
+
+        return response()->json([
+            'unread_count' => $admin->unreadNotifications()->count(),
+            'notifications' => $notifications,
+        ]);
+    }
+
+    /**
+     * Tandai satu atau seluruh notifikasi Admin Utama sebagai sudah dibaca.
+     */
+    public function markNotificationsRead(Request $request): JsonResponse
+    {
+        /** @var User $admin */
+        $admin = Auth::user();
+
+        $id = $request->input('id');
+        if ($id) {
+            $admin->unreadNotifications()->where('id', $id)->update(['read_at' => now()]);
+        } else {
+            $admin->unreadNotifications->markAsRead();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'unread_count' => $admin->unreadNotifications()->count(),
+        ]);
     }
 }

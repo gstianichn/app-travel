@@ -15,6 +15,7 @@ use App\Models\TripIncident;
 use App\Models\User;
 use App\Notifications\DriverOperationalNotification;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -264,13 +265,13 @@ class CustomerServiceDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
         ], [
             'name.required' => 'Nama lengkap wajib diisi.',
             'email.required' => 'Alamat email wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'email.unique' => 'Alamat email tersebut sudah digunakan akun lain.',
-            'phone.regex' => 'Nomor HP harus berupa 8–20 digit angka tanpa spasi atau simbol.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user->update([
@@ -1000,5 +1001,56 @@ class CustomerServiceDashboardController extends Controller
     public function escalation(): View
     {
         return view('dashboard.customer-service.escalation');
+    }
+
+    /**
+     * Polling notifikasi real-time untuk Customer Service (pesan & permintaan bantuan user).
+     */
+    public function pollNotifications(): JsonResponse
+    {
+        /** @var User $cs */
+        $cs = auth()->user();
+
+        $notifications = $cs->notifications()
+            ->latest()
+            ->take(10)
+            ->get()
+            ->map(fn ($n) => [
+                'id' => $n->id,
+                'title' => (string) ($n->data['title'] ?? 'Permintaan Bantuan Baru'),
+                'message' => (string) ($n->data['message'] ?? ''),
+                'url' => (string) ($n->data['deep_link_url'] ?? route('dashboard.customer-service.live-chat')),
+                'action_label' => (string) ($n->data['action_label'] ?? 'Buka Live Chat'),
+                'status_type' => (string) ($n->data['status_type'] ?? 'cs_customer_message'),
+                'read' => $n->read_at !== null,
+                'time_ago' => $n->created_at?->diffForHumans() ?? 'Baru saja',
+            ])
+            ->values();
+
+        return response()->json([
+            'unread_count' => $cs->unreadNotifications()->count(),
+            'notifications' => $notifications,
+        ]);
+    }
+
+    /**
+     * Tandai satu atau seluruh notifikasi Customer Service sebagai sudah dibaca.
+     */
+    public function markNotificationsRead(Request $request): JsonResponse
+    {
+        /** @var User $cs */
+        $cs = auth()->user();
+
+        $id = $request->input('id');
+        if ($id) {
+            $cs->unreadNotifications()->where('id', $id)->update(['read_at' => now()]);
+        } else {
+            $cs->unreadNotifications->markAsRead();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'unread_count' => $cs->unreadNotifications()->count(),
+        ]);
     }
 }

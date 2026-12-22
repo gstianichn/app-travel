@@ -15,14 +15,14 @@
 <div class="ds">
 
     {{-- Today's numbers. Revenue leads because it is the one figure the admin reports upward. --}}
-    <dl class="ds-stats" aria-label="Angka hari ini">
+    <dl class="ds-stats" aria-label="Ringkasan pendapatan dan operasional">
         <div class="ds-stat ds-stat--lead">
-            <dt>Pendapatan hari ini</dt>
-            <dd>Rp {{ number_format($revenueToday, 0, ',', '.') }}<small>dari pesanan lunas</small></dd>
+            <dt>Total Pendapatan</dt>
+            <dd>Rp {{ number_format($totalRevenue, 0, ',', '.') }}<small>{{ number_format($totalPaidTransactions, 0, ',', '.') }} transaksi masuk &middot; Hari ini Rp {{ number_format($revenueToday, 0, ',', '.') }}</small></dd>
         </div>
         <div class="ds-stat">
-            <dt>Tiket terjual</dt>
-            <dd>{{ number_format($ticketsSoldToday, 0, ',', '.') }}<small>kursi, hari ini</small></dd>
+            <dt>Total Tiket Terjual</dt>
+            <dd>{{ number_format($totalTicketsSold, 0, ',', '.') }}<small>kursi dari semua transaksi &middot; Hari ini {{ number_format($ticketsSoldToday, 0, ',', '.') }}</small></dd>
         </div>
         <div class="ds-stat">
             <dt>Armada terjadwal</dt>
@@ -94,6 +94,106 @@
             </section>
         </div>
     @endif
+
+    {{-- Booking & Daftar Penumpang Hari Ini dan Besok --}}
+    <section class="ds-panel" aria-labelledby="booking-hari-ini-besok">
+        <div class="ds-panel-head" style="flex-wrap: wrap; gap: 12px;">
+            <div>
+                <h2 id="booking-hari-ini-besok">Booking &amp; Daftar Penumpang (Hari Ini &amp; Besok)</h2>
+                <p>Daftar lengkap penumpang yang terjadwal berangkat hari ini ({{ now()->translatedFormat('d M Y') }}) dan besok ({{ now()->addDay()->translatedFormat('d M Y') }}).</p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button"
+                        class="ds-btn ds-btn--primary"
+                        id="tab-btn-today"
+                        onclick="switchAdminBookingTab('today')"
+                        style="cursor: pointer;">
+                    Hari Ini ({{ $todayBookings->count() }} booking &middot; {{ $todayPassengerCount }} penumpang)
+                </button>
+                <button type="button"
+                        class="ds-btn ds-btn--secondary"
+                        id="tab-btn-tomorrow"
+                        onclick="switchAdminBookingTab('tomorrow')"
+                        style="cursor: pointer;">
+                    Besok ({{ $tomorrowBookings->count() }} booking &middot; {{ $tomorrowPassengerCount }} penumpang)
+                </button>
+                <a href="{{ route('dashboard.admin.pemesanan.index') }}" class="ds-link" style="margin-left: 6px;">Semua pemesanan</a>
+            </div>
+        </div>
+
+        @foreach (['today' => ['label' => 'hari ini', 'items' => $todayBookings], 'tomorrow' => ['label' => 'besok', 'items' => $tomorrowBookings]] as $tabKey => $tabGroup)
+            <div id="admin-bookings-panel-{{ $tabKey }}" style="{{ $tabKey === 'tomorrow' ? 'display: none;' : '' }}">
+                @if ($tabGroup['items']->isEmpty())
+                    <p class="ds-empty"><b>Belum ada booking untuk keberangkatan {{ $tabGroup['label'] }}.</b></p>
+                @else
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                            <thead>
+                                <tr style="border-bottom: 1.5px solid #e2eae6; text-align: left; color: #5c6862; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em;">
+                                    <th style="padding: 10px 12px;">Jam &amp; Rute</th>
+                                    <th style="padding: 10px 12px;">Kode Booking</th>
+                                    <th style="padding: 10px 12px;">Daftar Penumpang &amp; Kursi</th>
+                                    <th style="padding: 10px 12px;">Status</th>
+                                    <th style="padding: 10px 12px; text-align: right;">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($tabGroup['items'] as $bk)
+                                    @php
+                                        $depTime = $bk->schedule?->departureCarbon()?->format('H:i') ?? '-';
+                                        $originCity = $cityOf($bk->schedule?->route?->origin);
+                                        $destCity = $cityOf($bk->schedule?->route?->destination);
+                                        $isPaid = $bk->isPaid();
+                                    @endphp
+                                    <tr style="border-bottom: 1px solid #eef2ef; vertical-align: top;">
+                                        <td style="padding: 12px;">
+                                            <div style="font-weight: 800; color: #0c392f;">{{ $depTime }} WIB</div>
+                                            <div style="font-weight: 600; color: #17221d; margin-top: 2px;">{{ $originCity }} &rarr; {{ $destCity }}</div>
+                                            @if ($bk->schedule?->vehicle)
+                                                <div style="font-size: 11.5px; color: #68766f; margin-top: 2px;">{{ $bk->schedule->vehicle->name }} ({{ $bk->schedule->vehicle->plate_number }})</div>
+                                            @endif
+                                        </td>
+                                        <td style="padding: 12px;">
+                                            <div style="font-family: monospace; font-weight: 800; color: #087f55;">{{ $bk->booking_code }}</div>
+                                            <div style="font-size: 11.5px; color: #68766f; margin-top: 2px;">Pemesan: {{ $bk->contact_name ?: ($bk->user?->name ?? '-') }}</div>
+                                            <div style="font-size: 11.5px; color: #0c392f; font-weight: 700; margin-top: 2px;">Rp {{ number_format((float) $bk->total_price, 0, ',', '.') }}</div>
+                                        </td>
+                                        <td style="padding: 12px;">
+                                            @if ($bk->passengers->isNotEmpty())
+                                                <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px;">
+                                                    @foreach ($bk->passengers as $passenger)
+                                                        <li style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                                            <span style="display: inline-block; padding: 1px 7px; border-radius: 999px; background: #e3f5ee; color: #066b47; font-size: 11px; font-weight: 800;">
+                                                                Kursi {{ $passenger->seat?->seat_number ?? '-' }}
+                                                            </span>
+                                                            <strong style="color: #17221d;">{{ $passenger->name ?: 'Belum diisi' }}</strong>
+                                                            @if ($passenger->phone)
+                                                                <span style="font-size: 11.5px; color: #68766f;">({{ $passenger->phone }})</span>
+                                                            @endif
+                                                        </li>
+                                                    @endforeach
+                                                </ul>
+                                            @else
+                                                <span style="color: #68766f;">{{ $bk->contact_name ?: ($bk->user?->name ?? '-') }} ({{ $bk->total_passenger }} penumpang)</span>
+                                            @endif
+                                        </td>
+                                        <td style="padding: 12px;">
+                                            <span class="ds-badge ds-badge--{{ $isPaid ? 'info' : 'muted' }}">
+                                                {{ $isPaid ? 'Lunas' : ucfirst((string) $bk->status) }}
+                                            </span>
+                                        </td>
+                                        <td style="padding: 12px; text-align: right;">
+                                            <a href="{{ route('dashboard.admin.pemesanan.show', $bk->id) }}" class="ds-btn ds-btn--secondary">Detail</a>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </div>
+        @endforeach
+    </section>
 
     <section class="ds-panel" aria-labelledby="jadwal-terdekat">
         <div class="ds-panel-head">
@@ -167,4 +267,23 @@
         </nav>
     </div>
 </div>
+
+@push('scripts')
+<script>
+    function switchAdminBookingTab(tab) {
+        const todayPanel = document.getElementById('admin-bookings-panel-today');
+        const tomorrowPanel = document.getElementById('admin-bookings-panel-tomorrow');
+        const todayBtn = document.getElementById('tab-btn-today');
+        const tomorrowBtn = document.getElementById('tab-btn-tomorrow');
+        if (!todayPanel || !tomorrowPanel || !todayBtn || !tomorrowBtn) return;
+
+        const isToday = tab === 'today';
+        todayPanel.style.display = isToday ? '' : 'none';
+        tomorrowPanel.style.display = isToday ? 'none' : '';
+
+        todayBtn.className = isToday ? 'ds-btn ds-btn--primary' : 'ds-btn ds-btn--secondary';
+        tomorrowBtn.className = isToday ? 'ds-btn ds-btn--secondary' : 'ds-btn ds-btn--primary';
+    }
+</script>
+@endpush
 @endsection

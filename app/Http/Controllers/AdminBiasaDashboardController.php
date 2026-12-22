@@ -1966,7 +1966,7 @@ class AdminBiasaDashboardController extends Controller
             'selected_seats' => ['required', 'array', 'min:1'],
             'selected_seats.*' => ['integer', 'exists:seats,id'],
             'customer_name' => ['required', 'string', 'max:100'],
-            'customer_phone' => ['required', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'customer_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'customer_email' => ['nullable', 'email', 'max:100'],
             'source' => ['nullable', Rule::in(['offline', 'walk_in', 'whatsapp', 'phone', 'loket'])],
             'payment_method' => ['required', Rule::in(['Cash', 'Transfer Bank', 'QRIS'])],
@@ -1975,11 +1975,11 @@ class AdminBiasaDashboardController extends Controller
             'notes' => ['nullable', 'string', 'max:500'],
             'passengers' => ['nullable', 'array'],
             'passengers.*.name' => ['nullable', 'string', 'max:100'],
-            'passengers.*.phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'passengers.*.phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
         ], [
             'selected_seats.required' => 'Pilih minimal 1 kursi penumpang pada denah armada.',
-            'customer_phone.regex' => 'Nomor HP pemesan hanya boleh berisi angka (8-20 digit).',
-            'passengers.*.phone.regex' => 'Nomor HP penumpang hanya boleh berisi angka (8-20 digit).',
+            'customer_phone.regex' => 'Nomor telepon pemesan tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'passengers.*.phone.regex' => 'Nomor telepon penumpang tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         return DB::transaction(function () use ($validated, $request) {
@@ -2275,13 +2275,13 @@ class AdminBiasaDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^[0-9]{8,20}$/'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
         ], [
             'name.required' => 'Nama lengkap wajib diisi.',
             'email.required' => 'Alamat email wajib diisi.',
             'email.email' => 'Format alamat email tidak valid.',
             'email.unique' => 'Alamat email tersebut sudah digunakan akun lain.',
-            'phone.regex' => 'Nomor HP harus berupa 8–20 digit angka tanpa spasi atau simbol.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user->update([

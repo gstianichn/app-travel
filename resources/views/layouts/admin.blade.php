@@ -6,6 +6,7 @@
         name="viewport"
         content="width=device-width, initial-scale=1.0"
     >
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>
         @yield('title', 'Dashboard Admin Utama') - TravelKu
     </title>
@@ -920,28 +921,38 @@
                 </div>
             </div>
 
-            {{-- PROFILE --}}
+            {{-- NOTIFICATIONS & PROFILE --}}
 
-            <div class="admin-profile">
-                <div class="admin-profile-info">
-                    <div class="admin-profile-name">
-                        {{ Auth::user()->name ?? 'Administrator' }}
-                    </div>
-                    <div class="admin-profile-role">
-                        Admin Utama
-                    </div>
-                </div>
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <x-role-notification-bell
+                    :poll-url="route('dashboard.admin.notifications.poll')"
+                    :read-url="route('dashboard.admin.notifications.read')"
+                    title="Notifikasi Eskalasi CS"
+                    empty-text="Belum ada notifikasi eskalasi dari Customer Service."
+                    storage-key="travelku_admin_seen_notifs"
+                />
 
-                <div class="admin-profile-avatar">
-                    {{
-                        strtoupper(
-                            substr(
-                                Auth::user()->name ?? 'A',
-                                0,
-                                1
+                <div class="admin-profile">
+                    <div class="admin-profile-info">
+                        <div class="admin-profile-name">
+                            {{ Auth::user()->name ?? 'Administrator' }}
+                        </div>
+                        <div class="admin-profile-role">
+                            Admin Utama
+                        </div>
+                    </div>
+
+                    <div class="admin-profile-avatar">
+                        {{
+                            strtoupper(
+                                substr(
+                                    Auth::user()->name ?? 'A',
+                                    0,
+                                    1
+                                )
                             )
-                        )
-                    }}
+                        }}
+                    </div>
                 </div>
             </div>
         </header>

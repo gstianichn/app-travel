@@ -46,8 +46,9 @@ class RegisterController extends Controller
             'phone' => [
                 'nullable',
                 'string',
-                'max:20',
-                'regex:/^[0-9]{8,20}$/',
+                'min:11',
+                'max:13',
+                'regex:/^08[0-9]{9,11}$/',
             ],
 
             'password' => [
@@ -58,7 +59,9 @@ class RegisterController extends Controller
             ],
         ], [
             'email.unique' => 'Email sudah terdaftar.',
-            'phone.regex' => 'Nomor HP hanya boleh berisi angka (8-20 digit).',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'phone.min' => 'Nomor telepon minimal 11 digit angka.',
+            'phone.max' => 'Nomor telepon maksimal 13 digit angka.',
         ]);
 
         $user = User::create([
