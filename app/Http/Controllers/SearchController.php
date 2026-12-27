@@ -148,6 +148,7 @@ class SearchController extends Controller
 
                     return true;
                 })
+                ->sortBy(fn (Schedule $schedule): string => $schedule->departureCarbon()->format('H:i'))
                 ->values();
 
             // Jadwal penuh tetap ditampilkan (nonaktif) agar klik pada jadwal penuh memberi feedback peringatan.

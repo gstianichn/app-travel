@@ -15,7 +15,7 @@
 
 @section('content')
     <h1 class="au-title">Masuk sebagai petugas</h1>
-    <p class="au-lead">Untuk admin, staff operasional, customer service, dan driver. Kode akses dibuat oleh admin utama.</p>
+    <p class="au-lead">Untuk admin, staff operasional, customer service, dan driver.</p>
 
     @if (session('status'))
         <p class="au-alert au-alert--ok" role="status">{{ session('status') }}</p>
@@ -64,13 +64,6 @@
             'autocomplete' => 'current-password',
         ])
 
-        @include('auth.partials.password-field', [
-            'id' => 'access_code',
-            'name' => 'access_code',
-            'label' => 'Kode akses',
-            'autocomplete' => 'off',
-        ])
-
         <label class="au-check">
             <input type="checkbox" name="remember" @checked(old('remember'))>
             Ingat saya di perangkat ini
@@ -83,6 +76,6 @@
     </form>
 
     <div class="au-switch">
-        <p>Lupa password atau kode akses? Hubungi admin utama.</p>
+        <p>Lupa password? Hubungi admin utama.</p>
     </div>
 @endsection

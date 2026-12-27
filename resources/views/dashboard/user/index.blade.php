@@ -198,24 +198,31 @@
                 </div>
                 <a href="{{ route('dashboard.user.user-promo') }}" class="text-xs font-semibold text-brand-700 hover:text-brand-900 underline underline-offset-2">Semua voucher</a>
             </div>
-            <ul class="space-y-3">
-                @foreach ($promos as $promo)
-                    <li class="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <p class="font-bold text-slate-900 leading-snug">{{ $promo['title'] }}</p>
-                            @if (! empty($promo['discount_label']))
-                                <span class="shrink-0 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-bold text-brand-900">{{ $promo['discount_label'] }}</span>
-                            @endif
-                        </div>
-                        <p class="text-sm text-slate-600 leading-relaxed">{{ $promo['description'] }}</p>
-                        <p class="text-xs text-slate-500">Berlaku sampai {{ $promo['valid_until'] }}</p>
-                        <div class="flex items-center justify-between gap-3 rounded-lg border border-dashed border-brand-600/70 bg-slate-50/70 pl-3.5 pr-1.5 py-1">
-                            <code class="text-sm font-extrabold text-brand-900 tracking-wide">{{ $promo['code'] }}</code>
-                            <button type="button" class="min-h-8 px-3 rounded-md text-xs font-bold text-brand-800 hover:bg-brand-100/70 transition-colors cursor-pointer" data-copy-code="{{ $promo['code'] }}">Salin</button>
-                        </div>
-                    </li>
-                @endforeach
-            </ul>
+            @if (empty($promos))
+                <div class="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center">
+                    <p class="font-bold text-slate-900">Belum ada promo aktif.</p>
+                    <p class="mt-1 text-xs text-slate-500">Promo terbaru dari TravelKu akan muncul di sini.</p>
+                </div>
+            @else
+                <ul class="space-y-3">
+                    @foreach ($promos as $promo)
+                        <li class="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <p class="font-bold text-slate-900 leading-snug">{{ $promo['title'] }}</p>
+                                @if (! empty($promo['discount_label']))
+                                    <span class="shrink-0 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-bold text-brand-900">{{ $promo['discount_label'] }}</span>
+                                @endif
+                            </div>
+                            <p class="text-sm text-slate-600 leading-relaxed">{{ $promo['description'] }}</p>
+                            <p class="text-xs text-slate-500">Berlaku sampai {{ $promo['valid_until'] }}</p>
+                            <div class="flex items-center justify-between gap-3 rounded-lg border border-dashed border-brand-600/70 bg-slate-50/70 pl-3.5 pr-1.5 py-1">
+                                <code class="text-sm font-extrabold text-brand-900 tracking-wide">{{ $promo['code'] }}</code>
+                                <button type="button" class="min-h-8 px-3 rounded-md text-xs font-bold text-brand-800 hover:bg-brand-100/70 transition-colors cursor-pointer" data-copy-code="{{ $promo['code'] }}">Salin</button>
+                            </div>
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
             <p class="sr-only" role="status" aria-live="polite" data-copy-status></p>
         </section>
     </div>

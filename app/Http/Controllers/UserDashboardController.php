@@ -10,6 +10,7 @@ use App\Models\CsMessage;
 use App\Models\CustomerComplaint;
 use App\Models\Location;
 use App\Models\Payment;
+use App\Models\Promo;
 use App\Models\Refund;
 use App\Models\Route;
 use App\Models\SavedPassenger;
@@ -67,25 +68,11 @@ class UserDashboardController extends Controller
             ->latest()
             ->first();
 
-        // Daftar promo aktif
-        $promos = [
-            [
-                'code' => 'HEMATLIBURAN',
-                'title' => 'Liburan Hemat Minibus',
-                'discount_label' => 'Diskon 25%',
-                'valid_until' => '30 Des 2026',
-                'route' => 'Bandung ke Jakarta',
-                'description' => 'Diskon 25% hingga Rp 50.000 untuk perjalanan rute Bandung ke Jakarta dengan minimum transaksi Rp 100.000.',
-            ],
-            [
-                'code' => 'TRAVELHEMAT',
-                'title' => 'Potongan Rute Eksekutif',
-                'discount_label' => 'Potongan Rp 20rb',
-                'valid_until' => '31 Des 2026',
-                'route' => 'Semua Rute',
-                'description' => 'Potongan harga langsung Rp 20.000 tanpa batas kuota armada untuk transaksi minimal Rp 100.000.',
-            ],
-        ];
+        // Daftar promo aktif dari database yang ditandai tampil di Beranda
+        $promos = Promo::visibleOnHome()
+            ->get()
+            ->map(fn (Promo $promo): array => $promo->toHomeCard())
+            ->all();
 
         // Riwayat tiket terakhir
         $recentBookings = Booking::query()
@@ -235,7 +222,9 @@ class UserDashboardController extends Controller
                     $q->whereIn('status', ['siap_jalan', 'beroperasi', 'ready', 'active', 'Available']);
                 })
                 ->orderBy('departure_time')
-                ->get();
+                ->get()
+                ->sortBy(fn (Schedule $schedule): string => $schedule->departureCarbon()->format('H:i'))
+                ->values();
 
             // Jadwal penuh tetap ditampilkan (nonaktif) agar klik pada jadwal penuh memberi feedback peringatan.
             [$schedules, $fullSchedules] = $schedules->partition(
@@ -520,61 +509,8 @@ class UserDashboardController extends Controller
 
         $originText = strtolower(trim(($booking->schedule?->route?->origin?->name ?? '').' '.($booking->schedule?->route?->origin?->city ?? '')));
         $destinationText = strtolower(trim(($booking->schedule?->route?->destination?->name ?? '').' '.($booking->schedule?->route?->destination?->city ?? '')));
-        $isBandungJakarta = (str_contains($originText, 'bandung') && str_contains($destinationText, 'jakarta'))
-            || (str_contains($originText, 'jakarta') && str_contains($destinationText, 'bandung'));
 
-        // Aturan validasi promo:
-        if ($code === 'HEMATLIBURAN') {
-            // Berlaku untuk Bandung - Jakarta PP, min transaksi Rp 100.000, diskon 25% max Rp 50.000
-            if (! $isBandungJakarta) {
-                return response()->json([
-                    'valid' => false,
-                    'message' => 'Voucer HEMATLIBURAN hanya berlaku untuk rute Bandung ke Jakarta atau sebaliknya.',
-                ], 422);
-            }
-
-            if ($subtotal < 100000) {
-                return response()->json([
-                    'valid' => false,
-                    'message' => 'Minimum transaksi untuk kode HEMATLIBURAN adalah Rp 100.000.',
-                ], 422);
-            }
-
-            $discount = min(50000, $subtotal * 0.25);
-
-            return response()->json([
-                'valid' => true,
-                'code' => 'HEMATLIBURAN',
-                'discount' => $discount,
-                'formatted_discount' => 'Rp '.number_format($discount, 0, ',', '.'),
-                'new_total' => max(0, $subtotal - $discount),
-                'formatted_new_total' => 'Rp '.number_format(max(0, $subtotal - $discount), 0, ',', '.'),
-                'message' => 'Voucer HEMATLIBURAN berhasil dipasang! Hemat Rp '.number_format($discount, 0, ',', '.'),
-            ]);
-        }
-
-        if ($code === 'TRAVELHEMAT') {
-            if ($subtotal < 100000) {
-                return response()->json([
-                    'valid' => false,
-                    'message' => 'Minimum transaksi untuk kode TRAVELHEMAT adalah Rp 100.000.',
-                ], 422);
-            }
-
-            $discount = 20000;
-
-            return response()->json([
-                'valid' => true,
-                'code' => 'TRAVELHEMAT',
-                'discount' => $discount,
-                'formatted_discount' => 'Rp '.number_format($discount, 0, ',', '.'),
-                'new_total' => max(0, $subtotal - $discount),
-                'formatted_new_total' => 'Rp '.number_format(max(0, $subtotal - $discount), 0, ',', '.'),
-                'message' => 'Voucer TRAVELHEMAT berhasil dipasang! Diskon Rp 20.000',
-            ]);
-        }
-
-        // Cek apakah ada di dompet voucher pengguna (UserVoucher)
+        // 1. Cek terlebih dahulu di dompet voucher pengguna (UserVoucher)
         $user = Auth::user() ?? $booking->user;
         if ($user) {
             $userVoucher = $user->vouchers()->where('code', $code)->first();
@@ -588,19 +524,19 @@ class UserDashboardController extends Controller
                     ], 422);
                 }
 
-                if ($userVoucher->applicable_route) {
-                    if (! $isBandungJakarta) {
-                        return response()->json([
-                            'valid' => false,
-                            'message' => "Voucher {$code} hanya berlaku untuk rute: {$userVoucher->applicable_route}.",
-                        ], 422);
-                    }
+                if (! Promo::routeMatchesConstraint($userVoucher->applicable_route, $originText, $destinationText)) {
+                    $routeText = str_replace(' - ', ' ke ', (string) $userVoucher->applicable_route);
+
+                    return response()->json([
+                        'valid' => false,
+                        'message' => "Voucher {$code} hanya berlaku untuk rute {$routeText} atau sebaliknya.",
+                    ], 422);
                 }
 
                 if ($subtotal < $userVoucher->min_transaction) {
                     return response()->json([
                         'valid' => false,
-                        'message' => 'Minimum order untuk voucher '.$code.' adalah Rp '.number_format($userVoucher->min_transaction, 0, ',', '.').'.',
+                        'message' => 'Minimum transaksi untuk voucher '.$code.' adalah Rp '.number_format($userVoucher->min_transaction, 0, ',', '.').'.',
                     ], 422);
                 }
 
@@ -621,6 +557,31 @@ class UserDashboardController extends Controller
                     'message' => "Voucher {$code} ({$userVoucher->title}) berhasil dipasang! Hemat Rp ".number_format($discount, 0, ',', '.'),
                 ]);
             }
+        }
+
+        // 2. Cek katalog promo dinamis dari database (dikelola Admin)
+        $promo = Promo::where('code', $code)->first();
+        if ($promo) {
+            $check = $promo->validateForBooking($subtotal, $originText, $destinationText);
+
+            if (! $check['valid']) {
+                return response()->json([
+                    'valid' => false,
+                    'message' => $check['message'],
+                ], 422);
+            }
+
+            $discount = $check['discount'];
+
+            return response()->json([
+                'valid' => true,
+                'code' => $promo->code,
+                'discount' => $discount,
+                'formatted_discount' => 'Rp '.number_format($discount, 0, ',', '.'),
+                'new_total' => max(0, $subtotal - $discount),
+                'formatted_new_total' => 'Rp '.number_format(max(0, $subtotal - $discount), 0, ',', '.'),
+                'message' => $check['message'],
+            ]);
         }
 
         return response()->json([
@@ -677,22 +638,18 @@ class UserDashboardController extends Controller
         $booking->loadMissing('schedule.route.origin', 'schedule.route.destination');
         $originText = strtolower(trim(($booking->schedule?->route?->origin?->name ?? '').' '.($booking->schedule?->route?->origin?->city ?? '')));
         $destinationText = strtolower(trim(($booking->schedule?->route?->destination?->name ?? '').' '.($booking->schedule?->route?->destination?->city ?? '')));
-        $isBandungJakarta = (str_contains($originText, 'bandung') && str_contains($destinationText, 'jakarta'))
-            || (str_contains($originText, 'jakarta') && str_contains($destinationText, 'bandung'));
 
         $subtotal = (float) $booking->subtotal;
         $discount = 0.0;
         $promoCode = strtoupper(trim($request->input('promo_code', '')));
         $appliedUserVoucher = null;
+        $appliedPromo = null;
 
         $user = Auth::user() ?? $booking->user;
         if ($user && $promoCode) {
             $userVoucher = $user->vouchers()->where('code', $promoCode)->first();
             if ($userVoucher && $userVoucher->isActive()) {
-                $canApply = true;
-                if ($userVoucher->applicable_route) {
-                    $canApply = $isBandungJakarta;
-                }
+                $canApply = Promo::routeMatchesConstraint($userVoucher->applicable_route, $originText, $destinationText);
                 if ($canApply && $subtotal >= $userVoucher->min_transaction) {
                     if ($userVoucher->discount_type === 'percent') {
                         $rawDiscount = $subtotal * ($userVoucher->discount_value / 100);
@@ -706,12 +663,13 @@ class UserDashboardController extends Controller
         }
 
         if ($discount <= 0 && ! $appliedUserVoucher && $promoCode) {
-            if ($promoCode === 'HEMATLIBURAN') {
-                if ($isBandungJakarta && $subtotal >= 100000) {
-                    $discount = min(50000, $subtotal * 0.25);
+            $promo = Promo::where('code', $promoCode)->first();
+            if ($promo) {
+                $check = $promo->validateForBooking($subtotal, $originText, $destinationText);
+                if ($check['valid']) {
+                    $discount = $check['discount'];
+                    $appliedPromo = $promo;
                 }
-            } elseif ($promoCode === 'TRAVELHEMAT' && $subtotal >= 100000) {
-                $discount = 20000;
             }
         }
 
@@ -727,6 +685,10 @@ class UserDashboardController extends Controller
             'notes' => $validated['notes'] ?? null,
             'expired_at' => Carbon::now()->addMinutes(15), // Tambahkan perpanjangan 15 menit untuk waktu pembayaran
         ]);
+
+        if ($appliedPromo) {
+            $appliedPromo->increment('used_count');
+        }
 
         if ($appliedUserVoucher) {
             $appliedUserVoucher->update([
@@ -1982,64 +1944,6 @@ class UserDashboardController extends Controller
 
         $code = strtoupper(trim($validated['code']));
 
-        // Master Katalog Promo & Voucher Resmi
-        $catalog = [
-            'HEMATLIBURAN' => [
-                'title' => 'Diskon Spesial Liburan 25%',
-                'discount_type' => 'percent',
-                'discount_value' => 25,
-                'max_discount' => 50000,
-                'min_transaction' => 100000,
-                'applicable_route' => 'Bandung - Jakarta',
-                'source' => 'claim_promo',
-                'valid_days' => 90,
-            ],
-            'TRAVELHEMAT' => [
-                'title' => 'Potongan Langsung Rp 20.000',
-                'discount_type' => 'fixed',
-                'discount_value' => 20000,
-                'max_discount' => null,
-                'min_transaction' => 100000,
-                'applicable_route' => null,
-                'source' => 'claim_promo',
-                'valid_days' => 60,
-            ],
-            'KOMPENSASI50' => [
-                'title' => 'Kompensasi Keterlambatan Shuttle Rp 50.000',
-                'discount_type' => 'fixed',
-                'discount_value' => 50000,
-                'max_discount' => null,
-                'min_transaction' => 50000,
-                'applicable_route' => null,
-                'source' => 'compensation',
-                'valid_days' => 180,
-            ],
-            'WELCOME2026' => [
-                'title' => 'Voucher Pengguna Baru Fast Travel Rp 20.000',
-                'discount_type' => 'fixed',
-                'discount_value' => 20000,
-                'max_discount' => null,
-                'min_transaction' => 75000,
-                'applicable_route' => null,
-                'source' => 'welcome_gift',
-                'valid_days' => 30,
-            ],
-            'SUPERDISCOUNT' => [
-                'title' => 'Promo Super Hemat 30%',
-                'discount_type' => 'percent',
-                'discount_value' => 30,
-                'max_discount' => 60000,
-                'min_transaction' => 150000,
-                'applicable_route' => null,
-                'source' => 'claim_promo',
-                'valid_days' => 45,
-            ],
-        ];
-
-        if (! isset($catalog[$code])) {
-            return back()->with('error', "Kode voucher '{$code}' tidak valid atau promo sudah berakhir.");
-        }
-
         // Cek apakah voucher dengan kode ini sudah ada di akun pengguna
         $existing = $user->vouchers()->where('code', $code)->first();
         if ($existing) {
@@ -2053,19 +1957,23 @@ class UserDashboardController extends Controller
             return back()->with('error', "Voucher '{$code}' sudah ada di Dompet Voucher Anda dan masih aktif.");
         }
 
-        $meta = $catalog[$code];
+        // Lookup dari katalog promo dinamis di database
+        $promo = Promo::where('code', $code)->first();
+        if (! $promo || ! $promo->isAvailable()) {
+            return back()->with('error', "Kode voucher '{$code}' tidak valid atau promo sudah berakhir.");
+        }
 
         $user->vouchers()->create([
-            'code' => $code,
-            'title' => $meta['title'],
-            'discount_type' => $meta['discount_type'],
-            'discount_value' => $meta['discount_value'],
-            'max_discount' => $meta['max_discount'],
-            'min_transaction' => $meta['min_transaction'],
-            'applicable_route' => $meta['applicable_route'],
-            'source' => $meta['source'],
+            'code' => $promo->code,
+            'title' => $promo->title,
+            'discount_type' => $promo->discount_type,
+            'discount_value' => $promo->discount_value,
+            'max_discount' => $promo->max_discount,
+            'min_transaction' => $promo->min_transaction,
+            'applicable_route' => $promo->applicable_route,
+            'source' => $promo->source,
             'status' => 'active',
-            'expires_at' => Carbon::now()->addDays($meta['valid_days']),
+            'expires_at' => $promo->claimExpiresAt(),
         ]);
 
         return back()->with('success', "Selamat! Voucher '{$code}' berhasil diklaim dan disimpan ke Dompet Voucher Anda.");

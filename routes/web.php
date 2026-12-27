@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminBiasaDashboardController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\CustomerServiceDashboardController;
 use App\Http\Controllers\Dashboard\AdminDashboardController;
+use App\Http\Controllers\Dashboard\AdminPromoController;
 use App\Http\Controllers\DriverDashboardController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\SearchController;
@@ -113,6 +114,26 @@ Route::middleware(['auth', 'role:admin_utama,admin'])
             AdminDashboardController::class,
             'users',
         ])->name('dashboard.admin.kelola-user.index');
+
+        /*
+        |--------------------------------------------------------------------------
+        | Kelola Promo & Voucher
+        |--------------------------------------------------------------------------
+        */
+        Route::get('/kelola-promo', [AdminPromoController::class, 'index'])
+            ->name('dashboard.admin.promo.index');
+        Route::get('/kelola-promo/create', [AdminPromoController::class, 'create'])
+            ->name('dashboard.admin.promo.create');
+        Route::post('/kelola-promo', [AdminPromoController::class, 'store'])
+            ->name('dashboard.admin.promo.store');
+        Route::get('/kelola-promo/{promo}/edit', [AdminPromoController::class, 'edit'])
+            ->name('dashboard.admin.promo.edit');
+        Route::put('/kelola-promo/{promo}', [AdminPromoController::class, 'update'])
+            ->name('dashboard.admin.promo.update');
+        Route::patch('/kelola-promo/{promo}/toggle-status', [AdminPromoController::class, 'toggleStatus'])
+            ->name('dashboard.admin.promo.toggle-status');
+        Route::delete('/kelola-promo/{promo}', [AdminPromoController::class, 'destroy'])
+            ->name('dashboard.admin.promo.destroy');
 
         Route::get('/kelola-user/create', [
             AdminDashboardController::class,

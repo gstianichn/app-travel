@@ -125,14 +125,34 @@
                     </div>
                 @endguest
 
-                <ol class="sr-trips">
+                {{-- Muncul lewat JavaScript; tanpa JavaScript daftar tetap tampil utuh --}}
+                @if ($schedules->count() > 1)
+                    <div class="sr-tools" data-trip-tools hidden>
+                        <div class="sr-tools-times" role="group" aria-label="Waktu berangkat">
+                            @foreach (['semua' => ['Semua', 'sepanjang hari'], 'pagi' => ['Pagi', '04.00–10.59'], 'siang' => ['Siang', '11.00–14.59'], 'sore' => ['Sore', '15.00–17.59'], 'malam' => ['Malam', '18.00–03.59']] as $key => [$label, $range])
+                                <button type="button" data-period="{{ $key }}" aria-pressed="{{ $key === 'semua' ? 'true' : 'false' }}">
+                                    <b>{{ $label }}</b>
+                                    <span>{{ $range }}</span>
+                                </button>
+                            @endforeach
+                        </div>
+                        <p class="sr-visually-hidden" role="status" data-trip-status></p>
+                    </div>
+                @endif
+
+                <ol class="sr-trips" data-trip-list>
                     @foreach ($schedules as $schedule)
                         @php
                             $seatUrl = route('dashboard.user.booking.pilih-kursi', array_filter(['schedule' => $schedule->id, 'passengers' => request('passengers')]));
                             $isLowOnSeats = $schedule->available_seats <= 3;
                             $routeSummary = $schedule->route->origin->name.' ke '.$schedule->route->destination->name.' ('.$schedule->departureCarbon()->format('H:i').' WIB)';
                         @endphp
-                        <li class="sr-trip">
+                        <li
+                            class="sr-trip"
+                            data-time="{{ $schedule->departureCarbon()->format('H:i') }}"
+                            data-price="{{ (int) $schedule->effectivePrice() }}"
+                            data-seats="{{ (int) $schedule->available_seats }}"
+                        >
                             <div class="sr-trip-times">
                                 <span class="sr-time">{{ $schedule->departureCarbon()->format('H:i') }}</span>
                                 <span class="sr-time-line" aria-hidden="true"></span>
@@ -178,6 +198,12 @@
                         </li>
                     @endforeach
                 </ol>
+
+                <div class="sr-empty" data-trip-empty hidden>
+                    <h2>Tidak ada jadwal di waktu ini</h2>
+                    <p>Pilih waktu lain, atau tampilkan lagi semua keberangkatan.</p>
+                    <button type="button" class="lp-btn lp-btn--green" data-trip-reset>Tampilkan semua jadwal</button>
+                </div>
             @elseif ($routeConnected)
                 <div class="sr-empty">
                     <h2>Tidak ada keberangkatan pada tanggal ini</h2>

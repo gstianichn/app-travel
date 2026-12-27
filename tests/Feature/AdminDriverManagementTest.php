@@ -109,8 +109,8 @@ test('driver baru dapat login di halaman login', function () {
     $this->assertAuthenticatedAs($driverUser);
 });
 
-test('driver tanpa kode akses tidak dapat login (BUG-04)', function () {
-    User::create([
+test('driver dapat login tanpa kode akses menggunakan email, password, dan role', function () {
+    $driver = User::create([
         'name' => 'Driver Seeder',
         'email' => 'driver.seeder@travel.test',
         'phone' => '081200000009',
@@ -123,11 +123,10 @@ test('driver tanpa kode akses tidak dapat login (BUG-04)', function () {
         'email' => 'driver.seeder@travel.test',
         'password' => 'password',
         'role' => 'driver',
-        'access_code' => 'DRV-2026-TRAVEL',
     ]);
 
-    $response->assertSessionHasErrors('access_code');
-    $this->assertGuest();
+    $response->assertRedirect(route('dashboard.driver.index'));
+    $this->assertAuthenticatedAs($driver);
 });
 
 test('SIM duplikat ditolak dengan error validasi', function () {

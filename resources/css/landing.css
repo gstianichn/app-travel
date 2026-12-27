@@ -1955,3 +1955,14 @@ body.is-landing {
         transform: none;
     }
 }
+
+/* Hasil pencarian: filter waktu berangkat */
+.sr-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: flex-start; gap: 12px 20px; margin-bottom: 20px; }
+.sr-tools[hidden], .sr-trip[hidden], .sr-empty[hidden] { display: none; }
+.sr-tools-times { display: flex; flex-wrap: wrap; gap: 8px; }
+.sr-tools-times button { display: grid; gap: 2px; min-width: 104px; padding: 8px 14px; text-align: left; cursor: pointer; border: 1.5px solid var(--lp-line); border-radius: 10px; background: var(--lp-card); color: var(--lp-ink); }
+.sr-tools-times button span { font-size: 0.75rem; color: var(--lp-muted); font-variant-numeric: tabular-nums; }
+.sr-tools-times button[aria-pressed='true'] { border-color: var(--lp-forest); background: var(--lp-forest); color: #fff; }
+.sr-tools-times button[aria-pressed='true'] span { color: var(--lp-mint); }
+.sr-tools-times button:disabled { opacity: 0.45; cursor: not-allowed; }
+.sr-tools button:focus-visible { outline: 3px solid var(--lp-sun); outline-offset: 2px; }

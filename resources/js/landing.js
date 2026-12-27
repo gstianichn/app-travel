@@ -273,3 +273,55 @@ if (cityTabsContainer && scheduleCardsGrid) {
     });
 }
 
+
+// Filter waktu berangkat di halaman hasil pencarian (urutan selalu berdasarkan jam paling awal).
+(() => {
+    const tools = document.querySelector('[data-trip-tools]');
+    const list = document.querySelector('[data-trip-list]');
+    if (!tools || !list) return;
+
+    const trips = [...list.children];
+    const buttons = [...tools.querySelectorAll('[data-period]')];
+    const status = tools.querySelector('[data-trip-status]');
+    const empty = document.querySelector('[data-trip-empty]');
+    let period = 'semua';
+
+    const periodOf = (time) => {
+        const hour = Number(time.slice(0, 2));
+        if (hour >= 4 && hour < 11) return 'pagi';
+        if (hour >= 11 && hour < 15) return 'siang';
+        if (hour >= 15 && hour < 18) return 'sore';
+        return 'malam';
+    };
+
+    const byTime = (a, b) => a.dataset.time.localeCompare(b.dataset.time);
+
+    const update = () => {
+        let shown = 0;
+        [...trips].sort(byTime).forEach((trip) => {
+            trip.hidden = period !== 'semua' && periodOf(trip.dataset.time) !== period;
+            if (!trip.hidden) shown += 1;
+            list.append(trip);
+        });
+        buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.period === period)));
+        empty.hidden = shown > 0;
+        status.textContent = `${shown} dari ${trips.length} jadwal ditampilkan`;
+    };
+
+    // Waktu tanpa jadwal dinonaktifkan supaya tidak berujung daftar kosong.
+    buttons.forEach((button) => {
+        const value = button.dataset.period;
+        button.disabled = value !== 'semua' && !trips.some((trip) => periodOf(trip.dataset.time) === value);
+        button.addEventListener('click', () => {
+            period = value;
+            update();
+        });
+    });
+    document.querySelector('[data-trip-reset]')?.addEventListener('click', () => {
+        period = 'semua';
+        update();
+    });
+
+    tools.hidden = false;
+    update();
+})();
