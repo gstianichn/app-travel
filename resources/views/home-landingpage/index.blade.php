@@ -90,6 +90,7 @@
         <div class="container lp-routes-head">
             <h2 id="rute-title">Rute yang sudah jalan</h2>
             <p>
+                Rute dengan minimal {{ \App\Models\Route::POPULAR_MIN_PASSENGERS }} penumpang otomatis naik ke posisi terdepan sebagai rute favorit.
                 Pilih salah satu rambu untuk mengisi pencarian di atas. Harga di rambu adalah tarif hari biasa;
                 akhir pekan dan hari libur bisa berbeda.
             </p>
@@ -122,6 +123,9 @@
                                 aria-label="Isi pencarian {{ $fromCity }} ke {{ $toCity }}, mulai {{ $routeSign->formattedPrice() }}"
                             >
                                 <span class="lp-sign-face">
+                                    @if ($routeSign->is_favorite_route)
+                                        <span class="lp-sign-badge">Favorit &middot; {{ number_format((int) $routeSign->booked_passengers_count, 0, ',', '.') }} penumpang</span>
+                                    @endif
                                     <span class="lp-sign-from">dari {{ $fromCity }} ({{ $routeSign->origin->name }})</span>
                                     <span class="lp-sign-to">
                                         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 11h5v11h6V11h5z" /></svg>

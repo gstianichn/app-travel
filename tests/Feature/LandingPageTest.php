@@ -122,3 +122,52 @@ test('landing page shows real passenger reviews with their average', function ()
     $response->assertDontSee('Rina Kartika');
     $response->assertSee('Jakarta ke Bandung');
 });
+
+test('routes with at least 5 paid passengers move to the front ordered by most passengers', function () {
+    $bandung = landingLocation('BDG-POP', 'Dipatiukur (Bandung)', 'Bandung');
+    $cimahi = landingLocation('CMH-POP', 'Baros (Cimahi)', 'Cimahi');
+    $cirebon = landingLocation('CRB-POP', 'Pilang Raya (Cirebon)', 'Cirebon');
+    $kuningan = landingLocation('KNG-POP', 'Pool Kuningan', 'Kuningan');
+    $jakarta = landingLocation('JKT-POP', 'Semanggi (Jakarta)', 'Jakarta');
+
+    $cimahiRoute = TravelRoute::create(['origin_id' => $bandung->id, 'destination_id' => $cimahi->id, 'price' => 35000, 'duration' => '35 Menit', 'is_active' => true]);
+    $kuninganRoute = TravelRoute::create(['origin_id' => $cirebon->id, 'destination_id' => $kuningan->id, 'price' => 45000, 'duration' => '1 Jam', 'is_active' => true]);
+    $jakartaRoute = TravelRoute::create(['origin_id' => $bandung->id, 'destination_id' => $jakarta->id, 'price' => 125000, 'duration' => '3 Jam', 'is_active' => true]);
+
+    $cimahiSchedule = Schedule::create(['route_id' => $cimahiRoute->id, 'departure_date' => now()->addDay()->toDateString(), 'departure_time' => '08:00', 'available_seats' => 10, 'status' => 'Scheduled']);
+    $kuninganSchedule = Schedule::create(['route_id' => $kuninganRoute->id, 'departure_date' => now()->addDay()->toDateString(), 'departure_time' => '08:00', 'available_seats' => 10, 'status' => 'Scheduled']);
+    $jakartaSchedule = Schedule::create(['route_id' => $jakartaRoute->id, 'departure_date' => now()->addDay()->toDateString(), 'departure_time' => '08:00', 'available_seats' => 10, 'status' => 'Scheduled']);
+
+    $user = User::factory()->create(['role' => 'user', 'status' => 'active']);
+
+    // Pending / cancelled bookings should not count
+    Booking::create(['booking_code' => 'TRV-POP-P1', 'user_id' => $user->id, 'schedule_id' => $kuninganSchedule->id, 'total_passenger' => 5, 'subtotal' => 225000, 'total_price' => 225000, 'status' => 'pending']);
+    Booking::create(['booking_code' => 'TRV-POP-C1', 'user_id' => $user->id, 'schedule_id' => $kuninganSchedule->id, 'total_passenger' => 5, 'subtotal' => 225000, 'total_price' => 225000, 'status' => 'cancelled']);
+
+    // Below threshold (4 passengers): Kuningan stays behind cheaper Cimahi
+    Booking::create(['booking_code' => 'TRV-POP-K4', 'user_id' => $user->id, 'schedule_id' => $kuninganSchedule->id, 'total_passenger' => 4, 'subtotal' => 180000, 'total_price' => 180000, 'status' => 'paid']);
+
+    $beforeThreshold = $this->get(route('home'));
+    $beforeThreshold->assertOk();
+    expect($beforeThreshold->viewData('routeSigns')->pluck('id')->all())
+        ->toBe([$cimahiRoute->id, $kuninganRoute->id, $jakartaRoute->id]);
+
+    // Kuningan reaches 5 paid passengers -> moves immediately to the front
+    Booking::create(['booking_code' => 'TRV-POP-K1', 'user_id' => $user->id, 'schedule_id' => $kuninganSchedule->id, 'total_passenger' => 1, 'subtotal' => 45000, 'total_price' => 45000, 'status' => 'confirmed']);
+
+    $atThreshold = $this->get(route('home'));
+    $atThreshold->assertOk()
+        ->assertSee('Favorit &middot; 5 penumpang', false);
+    expect($atThreshold->viewData('routeSigns')->pluck('id')->all())
+        ->toBe([$kuninganRoute->id, $cimahiRoute->id, $jakartaRoute->id]);
+
+    // Jakarta reaches 7 paid passengers -> ranks ahead of Kuningan (5), both ahead of Cimahi (0)
+    Booking::create(['booking_code' => 'TRV-POP-J7', 'user_id' => $user->id, 'schedule_id' => $jakartaSchedule->id, 'total_passenger' => 7, 'subtotal' => 875000, 'total_price' => 875000, 'status' => 'completed']);
+
+    $ranked = $this->get(route('home'));
+    $ranked->assertOk()
+        ->assertSee('Favorit &middot; 7 penumpang', false)
+        ->assertSee('Favorit &middot; 5 penumpang', false);
+    expect($ranked->viewData('routeSigns')->pluck('id')->all())
+        ->toBe([$jakartaRoute->id, $kuninganRoute->id, $cimahiRoute->id]);
+});

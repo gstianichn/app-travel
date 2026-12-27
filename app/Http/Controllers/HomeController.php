@@ -25,7 +25,7 @@ class HomeController extends Controller
             ->selectRaw('COUNT(*) as total, AVG(overall_rating) as average')
             ->first();
 
-        $scheduleRoutes = Route::cheapestPerCityPair()->values();
+        $scheduleRoutes = Route::popularPerCityPair()->values();
         $routeSigns = $scheduleRoutes->take(10)->values();
 
         return view('home-landingpage.index', [

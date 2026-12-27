@@ -368,6 +368,19 @@ body.is-landing {
     font-weight: 600;
 }
 
+.lp-sign-badge {
+    justify-self: start;
+    margin-bottom: 2px;
+    padding: 2px 9px 1px;
+    border-radius: 999px;
+    background: var(--lp-sun);
+    color: var(--lp-forest);
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    line-height: 1.4;
+}
+
 .lp-sign-to {
     display: flex;
     align-items: center;

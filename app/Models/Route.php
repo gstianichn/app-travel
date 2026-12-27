@@ -8,10 +8,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class Route extends Model
 {
     use HasFactory;
+
+    public const POPULAR_MIN_PASSENGERS = 5;
 
     protected $fillable = [
         'origin_id',
@@ -114,6 +117,103 @@ class Route extends Model
                 && $route->destination->is_active !== false
                 && $route->origin->type !== 'drop_point')
             ->unique(fn (Route $route) => ($route->origin->city ?: $route->origin->name).'|'.($route->destination->city ?: $route->destination->name))
+            ->values();
+    }
+
+    /**
+     * Active routes grouped per city pair, promoting routes booked by at least
+     * $minPassengers passengers to the front (most booked first), while routes
+     * below the threshold keep the default cheapest-first order.
+     *
+     * @return Collection<int, Route>
+     */
+    public static function popularPerCityPair(int $minPassengers = self::POPULAR_MIN_PASSENGERS): Collection
+    {
+        $paidBookingStatuses = [
+            'Paid', 'paid',
+            'Confirmed', 'confirmed',
+            'Success', 'success',
+            'Lunas', 'lunas',
+            'Completed', 'completed',
+            'checked_in', 'Checked_in',
+        ];
+        $paidPaymentStatuses = [
+            'paid', 'Paid',
+            'success', 'Success',
+            'settlement', 'Settlement',
+            'lunas', 'Lunas',
+        ];
+        $excludedBookingStatuses = [
+            'cancelled', 'Cancelled',
+            'batal', 'Batal',
+            'expired', 'Expired',
+            'failed', 'Failed',
+            'refund_pending', 'Refund_pending',
+        ];
+
+        $passengerCountsByRoute = DB::table('bookings')
+            ->join('schedules', 'schedules.id', '=', 'bookings.schedule_id')
+            ->where(function ($query) use ($paidBookingStatuses, $paidPaymentStatuses) {
+                $query->whereIn('bookings.status', $paidBookingStatuses)
+                    ->orWhereExists(function ($paymentQuery) use ($paidPaymentStatuses) {
+                        $paymentQuery->select(DB::raw(1))
+                            ->from('payments')
+                            ->whereColumn('payments.booking_id', 'bookings.id')
+                            ->whereIn('payments.status', $paidPaymentStatuses);
+                    });
+            })
+            ->whereNotIn('bookings.status', $excludedBookingStatuses)
+            ->groupBy('schedules.route_id')
+            ->selectRaw('schedules.route_id, COALESCE(SUM(CASE WHEN bookings.total_passenger > 0 THEN bookings.total_passenger ELSE 1 END), 0) as passenger_count')
+            ->pluck('passenger_count', 'route_id');
+
+        return static::query()
+            ->with(['origin', 'destination'])
+            ->where(fn ($query) => $query->where('is_active', true)->orWhereNull('is_active'))
+            ->orderBy('price')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Route $route) => $route->origin
+                && $route->destination
+                && $route->origin->is_active !== false
+                && $route->destination->is_active !== false
+                && $route->origin->type !== 'drop_point')
+            ->groupBy(fn (Route $route) => ($route->origin->city ?: $route->origin->name).'|'.($route->destination->city ?: $route->destination->name))
+            ->map(function (Collection $routesInPair) use ($passengerCountsByRoute, $minPassengers): Route {
+                /** @var Route $cheapestRoute */
+                $cheapestRoute = $routesInPair->first();
+                $totalPassengers = (int) $routesInPair->sum(
+                    fn (Route $route): int => (int) ($passengerCountsByRoute[$route->id] ?? 0)
+                );
+
+                $cheapestRoute->setAttribute('booked_passengers_count', $totalPassengers);
+                $cheapestRoute->setAttribute('is_favorite_route', $totalPassengers >= $minPassengers);
+
+                return $cheapestRoute;
+            })
+            ->sort(function (Route $a, Route $b): int {
+                $aFav = (bool) $a->getAttribute('is_favorite_route');
+                $bFav = (bool) $b->getAttribute('is_favorite_route');
+
+                if ($aFav !== $bFav) {
+                    return $bFav <=> $aFav;
+                }
+
+                if ($aFav) {
+                    $countCompare = ((int) $b->getAttribute('booked_passengers_count'))
+                        <=> ((int) $a->getAttribute('booked_passengers_count'));
+                    if ($countCompare !== 0) {
+                        return $countCompare;
+                    }
+                }
+
+                $priceCompare = ((float) $a->price) <=> ((float) $b->price);
+                if ($priceCompare !== 0) {
+                    return $priceCompare;
+                }
+
+                return $a->id <=> $b->id;
+            })
             ->values();
     }
 }
