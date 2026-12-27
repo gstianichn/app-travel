@@ -171,15 +171,32 @@
 
     .filter-form {
         display: grid;
-        grid-template-columns: 1.2fr 2fr 1.2fr 1fr auto;
-        gap: 12px;
-        align-items: flex-end;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 14px 16px;
+        align-items: end;
     }
 
     .filter-group {
         display: flex;
         flex-direction: column;
         gap: 6px;
+        min-width: 0;
+    }
+
+    .filter-group--date {
+        grid-column: span 3;
+    }
+
+    .filter-group--route {
+        grid-column: span 5;
+    }
+
+    .filter-group--vehicle {
+        grid-column: span 4;
+    }
+
+    .filter-group--status {
+        grid-column: span 4;
     }
 
     .filter-label {
@@ -187,23 +204,39 @@
         font-weight: 700;
         color: #4b5852;
         text-transform: uppercase;
+        letter-spacing: 0.4px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .filter-input,
     .filter-select {
+        width: 100%;
+        min-width: 0;
         height: 40px;
         padding: 0 12px;
         border: 1px solid #d4dfda;
         border-radius: 8px;
         font-size: 13px;
+        color: #17221d;
         background: #fbfdfc;
         outline: none;
+        transition: border-color 0.2s ease, background 0.2s ease;
     }
 
     .filter-input:focus,
     .filter-select:focus {
         border-color: #087f55;
         background: white;
+    }
+
+    .filter-buttons {
+        grid-column: span 8;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
     }
 
     .btn-filter-submit {
@@ -214,12 +247,44 @@
         background: #087f55;
         color: white;
         font-size: 13px;
-        font-weight: 600;
+        font-weight: 700;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        box-shadow: 0 2px 6px rgba(8, 127, 85, 0.18);
+        transition: background 0.2s ease;
     }
 
     .btn-filter-submit:hover {
         background: #066b47;
+    }
+
+    .btn-filter-reset {
+        height: 40px;
+        padding: 0 16px;
+        border: 1px solid #d4dfda;
+        border-radius: 8px;
+        background: white;
+        color: #4b5852;
+        font-size: 13px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        text-decoration: none;
+        transition: all 0.2s ease;
+    }
+
+    .btn-filter-reset:hover {
+        background: #f1f5f3;
+        color: #17221d;
     }
 
     /* TABLE CARD */
@@ -435,12 +500,15 @@
         display: none;
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.55);
-        backdrop-filter: blur(3px);
+        background: rgba(15, 23, 42, 0.6);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
         z-index: 9999;
         align-items: center;
         justify-content: center;
-        padding: 20px;
+        padding: 24px 16px;
+        overflow-y: auto;
+        box-sizing: border-box;
     }
 
     .custom-modal.show {
@@ -449,44 +517,76 @@
 
     .modal-dialog {
         background: white;
-        border-radius: 16px;
+        border-radius: 18px;
         width: 100%;
-        max-width: 650px;
+        max-width: 680px;
         max-height: 90vh;
-        overflow-y: auto;
-        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
+        margin: auto;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.05);
         display: flex;
         flex-direction: column;
+        box-sizing: border-box;
+        overflow: hidden;
+    }
+
+    .modal-dialog form {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        margin: 0;
+        box-sizing: border-box;
+        overflow: hidden;
     }
 
     .modal-dialog-header {
-        padding: 18px 24px;
+        padding: 20px 24px;
         border-bottom: 1px solid #e2e8f0;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        background: #ffffff;
+        flex-shrink: 0;
+        box-sizing: border-box;
     }
 
     .modal-dialog-header h3 {
         margin: 0;
-        font-size: 17px;
+        font-size: 18px;
         font-weight: 800;
         color: #0f172a;
+        letter-spacing: -0.2px;
     }
 
     .btn-close-modal {
         background: transparent;
         border: none;
-        font-size: 20px;
+        font-size: 24px;
+        line-height: 1;
         color: #94a3b8;
         cursor: pointer;
+        padding: 4px 8px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .btn-close-modal:hover {
+        color: #0f172a;
+        background: #f1f5f9;
     }
 
     .modal-dialog-body {
-        padding: 20px 24px;
+        padding: 22px 24px;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 18px;
+        box-sizing: border-box;
+        overflow-y: auto;
+        overflow-x: hidden;
+        max-height: calc(90vh - 140px);
+        width: 100%;
     }
 
     .modal-dialog-footer {
@@ -496,49 +596,143 @@
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        gap: 10px;
+        gap: 12px;
+        flex-shrink: 0;
+        box-sizing: border-box;
     }
 
     .grid-2 {
         display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 12px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 16px;
+        width: 100%;
+        box-sizing: border-box;
     }
 
     .form-group {
         display: flex;
         flex-direction: column;
         gap: 6px;
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
     }
 
     .form-label {
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 700;
         color: #334155;
+        white-space: normal;
+        word-break: break-word;
+        line-height: 1.35;
     }
 
     .form-input,
-    .form-select {
-        padding: 9px 12px;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        font-size: 13px;
+    .form-select,
+    .form-textarea {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        padding: 10px 13px;
+        border: 1.5px solid #cbd5e1;
+        border-radius: 10px;
+        font-size: 13.5px;
         outline: none;
-        background: #fbfdfc;
+        background: #ffffff;
+        color: #0f172a;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .form-select {
+        text-overflow: ellipsis;
+        cursor: pointer;
     }
 
     .form-input:focus,
-    .form-select:focus {
+    .form-select:focus,
+    .form-textarea:focus {
         border-color: #087f55;
+        box-shadow: 0 0 0 3px rgba(8, 127, 85, 0.12);
         background: white;
     }
 
+    .btn-modal-cancel {
+        padding: 10px 18px;
+        background: white;
+        border: 1.5px solid #cbd5e1;
+        border-radius: 10px;
+        color: #475569;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+    }
+
+    .btn-modal-cancel:hover {
+        background: #f1f5f9;
+        border-color: #94a3b8;
+        color: #1e293b;
+    }
+
+    .btn-modal-submit {
+        padding: 10px 22px;
+        background: #087f55;
+        border: 1.5px solid #087f55;
+        border-radius: 10px;
+        color: white;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        box-shadow: 0 4px 12px rgba(8, 127, 85, 0.25);
+        transition: all 0.15s ease;
+    }
+
+    .btn-modal-submit:hover {
+        background: #066b47;
+        border-color: #066b47;
+    }
+
     @media (max-width: 1024px) {
-        .filter-form {
-            grid-template-columns: 1fr 1fr;
+        .filter-group--date,
+        .filter-group--route,
+        .filter-group--vehicle,
+        .filter-group--status {
+            grid-column: span 6;
         }
+
+        .filter-buttons {
+            grid-column: span 12;
+            justify-content: flex-start;
+        }
+
         .stats-row {
             grid-template-columns: 1fr;
+        }
+    }
+
+    @media (max-width: 600px) {
+        .filter-group--date,
+        .filter-group--route,
+        .filter-group--vehicle,
+        .filter-group--status {
+            grid-column: span 12;
+        }
+
+        .filter-buttons {
+            flex-wrap: wrap;
+        }
+
+        .btn-filter-submit,
+        .btn-filter-reset {
+            flex: 1 1 auto;
         }
     }
 </style>
@@ -566,10 +760,12 @@
                 &larr; Daftar Rute
             </a>
             <button type="button" class="btn-create-single" onclick="openSingleScheduleModal()">
-                + Buat Jadwal Tunggal
+                <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+                <span>+ Buat Jadwal Tunggal</span>
             </button>
             <button type="button" class="btn-batch-generator" onclick="openBatchModal()">
-                Batch Generator Jam Jalan
+                <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+                <span>Batch Generator Jam Jalan</span>
             </button>
         </div>
     </div>
@@ -594,12 +790,18 @@
                 <div class="stat-box-label">Total Jadwal Mendatang</div>
                 <div class="stat-box-num">{{ number_format($totalSchedulesCount) }}</div>
             </div>
+            <div class="stat-box-icon" style="background: #e0f2fe; color: #0284c7;">
+                <svg width="22" height="22" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+            </div>
         </div>
 
         <div class="stat-box">
             <div class="stat-box-info">
                 <div class="stat-box-label">Sedang di Jalan (Active)</div>
                 <div class="stat-box-num" style="color: #15803d;">{{ number_format($activeTripsCount) }}</div>
+            </div>
+            <div class="stat-box-icon" style="background: #dcfce7; color: #15803d;">
+                <svg width="22" height="22" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
             </div>
         </div>
 
@@ -609,7 +811,7 @@
                 <div class="stat-box-num" style="color: #d97706;">{{ number_format($scheduledCount) }}</div>
             </div>
             <div class="stat-box-icon" style="background: #fef3c7; color: #d97706;">
-                ⏳
+                <svg width="22" height="22" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             </div>
         </div>
     </div>
@@ -617,12 +819,12 @@
     {{-- FILTER FORM --}}
     <div class="filter-card">
         <form action="{{ route('dashboard.admin.rute.jadwal') }}" method="GET" class="filter-form admin-filter-form">
-            <div class="filter-group">
+            <div class="filter-group filter-group--date">
                 <label class="filter-label" for="date">Tanggal Keberangkatan</label>
                 <input type="date" name="date" id="date" class="filter-input" value="{{ request('date', now()->toDateString()) }}">
             </div>
 
-            <div class="filter-group">
+            <div class="filter-group filter-group--route">
                 <label class="filter-label" for="route_id">Pilih Rute</label>
                 <select name="route_id" id="route_id" class="filter-select">
                     <option value="all">Semua Rute</option>
@@ -634,7 +836,7 @@
                 </select>
             </div>
 
-            <div class="filter-group">
+            <div class="filter-group filter-group--vehicle">
                 <label class="filter-label" for="vehicle_id">Armada</label>
                 <select name="vehicle_id" id="vehicle_id" class="filter-select">
                     <option value="all">Semua Unit</option>
@@ -646,7 +848,7 @@
                 </select>
             </div>
 
-            <div class="filter-group">
+            <div class="filter-group filter-group--status">
                 <label class="filter-label" for="status">Status</label>
                 <select name="status" id="status" class="filter-select">
                     <option value="all">Semua Status</option>
@@ -657,9 +859,16 @@
                 </select>
             </div>
 
-            <button type="submit" class="btn-filter-submit">
-                Terapkan Filter
-            </button>
+            <div class="filter-buttons">
+                <button type="submit" class="btn-filter-submit">
+                    <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>
+                    <span>Terapkan</span>
+                </button>
+                <a href="{{ route('dashboard.admin.rute.jadwal') }}" class="btn-filter-reset" title="Reset Filter">
+                    <span>&#8634;</span>
+                    <span>Reset</span>
+                </a>
+            </div>
         </form>
     </div>
 
@@ -722,9 +931,14 @@
                                     <span class="driver-name">
                                         {{ $sch->driver?->user?->name ?? 'Belum ada sopir' }}
                                     </span>
-                                    <span class="assigned-sub">
-                                        {{ $sch->driver?->user?->phone ? '' . $sch->driver->user->phone : 'Standby' }}
-                                    </span>
+                                    @if($sch->driver?->user?->phone)
+                                        <span class="assigned-sub" style="display: inline-flex; align-items: center; gap: 4px;">
+                                            <svg width="11" height="11" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+                                            <span>{{ $sch->driver->user->phone }}</span>
+                                        </span>
+                                    @else
+                                        <span class="assigned-sub">Standby</span>
+                                    @endif
                                 </div>
                             </td>
 
@@ -767,10 +981,21 @@
                                     <button
                                         type="button"
                                         class="btn-action-assign"
-                                        onclick="openAssignModal({{ $sch->id }}, '{{ $sch->vehicle_id }}', '{{ $sch->driver_id }}', '{{ $dDate }} {{ $dTime }}', '{{ $sch->route?->routeTitle() }}')"
+                                        onclick="openAssignModal({{ $sch->id }}, @js((string) $sch->vehicle_id), @js((string) ($sch->driver_id ?? '')), @js($dDate.' '.$dTime), @js($sch->route?->routeTitle() ?? ''))"
                                         title="Tetapkan atau Ganti Armada & Sopir"
                                     >
-                                        Pasang Sopir/Armada
+                                        <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                                        <span>Pasang Sopir/Armada</span>
+                                    </button>
+
+                                    {{-- Edit Schedule --}}
+                                    <button
+                                        type="button"
+                                        class="btn-action-icon"
+                                        onclick="openEditScheduleModal({{ $sch->id }}, @js((string) $sch->route_id), @js((string) $sch->vehicle_id), @js((string) ($sch->driver_id ?? '')), @js(\Carbon\Carbon::parse($sch->departure_date)->format('Y-m-d')), @js(\Carbon\Carbon::parse($sch->departure_time)->format('H:i')), @js($sch->price ?? ''), @js($sch->notes ?? ''))"
+                                        title="Edit Jadwal Keberangkatan"
+                                    >
+                                        <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                                     </button>
 
                                     {{-- Seat Map Link --}}
@@ -778,16 +1003,18 @@
                                         href="{{ route('dashboard.admin.pemesanan.seat-map', $sch->id) }}"
                                         class="btn-action-icon"
                                         title="Denah Kursi Visual"
-                                    >Kursi
-                                                                            </a>
+                                    >
+                                        <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+                                    </a>
 
                                     {{-- Manifest Link --}}
                                     <a
                                         href="{{ route('dashboard.admin.pemesanan.manifes', $sch->id) }}"
                                         class="btn-action-icon"
                                         title="Manifes Perjalanan"
-                                    >Manifes
-                                                                            </a>
+                                    >
+                                        <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+                                    </a>
 
                                     {{-- Delete Schedule --}}
                                     <form
@@ -798,8 +1025,9 @@
                                     >
                                         @csrf
                                         @method('DELETE')
-                                        <button type="submit" class="btn-action-icon" style="color: #b91c1c;" title="Hapus Jadwal">Hapus
-                                                                                    </button>
+                                        <button type="submit" class="btn-action-icon" style="color: #b91c1c;" title="Hapus Jadwal">
+                                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                        </button>
                                     </form>
                                 </div>
                             </td>
@@ -807,7 +1035,9 @@
                     @empty
                         <tr>
                             <td colspan="8" style="text-align: center; padding: 40px 20px; color: #64748b;">
-                                <div style="font-size: 36px; margin-bottom: 8px;"></div>
+                                <div style="width: 56px; height: 56px; border-radius: 50%; background: #f1f5f9; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; color: #94a3b8;">
+                                    <svg width="28" height="28" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                                </div>
                                 <div style="font-weight: 700; font-size: 15px; color: #17221d;">Tidak Ada Jadwal Keberangkatan</div>
                                 <p style="margin: 4px 0 12px; font-size: 13px;">Gunakan Batch Generator untuk membuat jadwal harian secara otomatis.</p>
                                 <button type="button" class="btn-batch-generator" onclick="openBatchModal()">
@@ -1075,6 +1305,87 @@
     </div>
 </div>
 
+{{-- =========================================
+     MODAL 4: EDIT JADWAL KEBERANGKATAN
+========================================== --}}
+<div id="editScheduleModal" class="custom-modal">
+    <div class="modal-dialog" style="max-width: 580px;">
+        <div class="modal-dialog-header">
+            <h3>Edit Jadwal Keberangkatan</h3>
+            <button type="button" class="btn-close-modal" onclick="closeEditScheduleModal()">&times;</button>
+        </div>
+
+        <form id="editScheduleForm" method="POST">
+            @csrf
+            @method('PUT')
+            <div class="modal-dialog-body">
+                <div class="form-group">
+                    <label class="form-label" for="edit_route_id">Pilih Rute Perjalanan <span style="color: #dc2626;">*</span></label>
+                    <select name="route_id" id="edit_route_id" class="form-select" required>
+                        @foreach($routes as $r)
+                            <option value="{{ $r->id }}">{{ $r->routeTitle() }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label class="form-label" for="edit_date">Tanggal Jalan <span style="color: #dc2626;">*</span></label>
+                        <input type="date" name="departure_date" id="edit_date" class="form-input" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="edit_time">Jam Keberangkatan <span style="color: #dc2626;">*</span></label>
+                        <input type="text" name="departure_time" id="edit_time" class="form-input" placeholder="06:00" required>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label class="form-label" for="edit_vehicle_id">Armada Minibus <span style="color: #dc2626;">*</span></label>
+                        <select name="vehicle_id" id="edit_vehicle_id" class="form-select" required>
+                            @foreach($vehicles as $v)
+                                <option value="{{ $v->id }}">{{ $v->name }} [{{ $v->plate_number }}]</option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="edit_driver_id">Sopir</label>
+                        <select name="driver_id" id="edit_driver_id" class="form-select">
+                            <option value="">-- Pilih Sopir (Opsional) --</option>
+                            @foreach($drivers as $d)
+                                <option value="{{ $d->id }}">{{ $d->user?->name ?? 'Driver' }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label class="form-label" for="edit_price">Tarif Khusus (Opsional)</label>
+                        <input type="number" name="price" id="edit_price" class="form-input" min="10000" placeholder="Kosongkan untuk tarif dasar rute">
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="edit_notes">Catatan</label>
+                        <input type="text" name="notes" id="edit_notes" class="form-input" maxlength="255" placeholder="Catatan operasional">
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-dialog-footer">
+                <button type="button" class="btn-create-single" onclick="closeEditScheduleModal()" style="border-color: #cbd5e1; color: #475569;">
+                    Batal
+                </button>
+                <button type="submit" class="btn-filter-submit">
+                    Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
     function openBatchModal() {
         document.getElementById('batchModal').classList.add('show');
@@ -1094,11 +1405,26 @@
         document.getElementById('assignForm').action = `/rute/jadwal/${scheduleId}/assign`;
         document.getElementById('assignSubtitle').innerText = `${routeTitle} • ${datetimeStr}`;
         if (vehicleId) document.getElementById('assign_vehicle_id').value = vehicleId;
-        if (driverId) document.getElementById('assign_driver_id').value = driverId;
+        document.getElementById('assign_driver_id').value = driverId || '';
         document.getElementById('assignModal').classList.add('show');
     }
     function closeAssignModal() {
         document.getElementById('assignModal').classList.remove('show');
+    }
+
+    function openEditScheduleModal(scheduleId, routeId, vehicleId, driverId, depDate, depTime, price, notes) {
+        document.getElementById('editScheduleForm').action = `/rute/jadwal/${scheduleId}`;
+        document.getElementById('edit_route_id').value = routeId || '';
+        document.getElementById('edit_vehicle_id').value = vehicleId || '';
+        document.getElementById('edit_driver_id').value = driverId || '';
+        document.getElementById('edit_date').value = depDate || '';
+        document.getElementById('edit_time').value = depTime || '';
+        document.getElementById('edit_price').value = price || '';
+        document.getElementById('edit_notes').value = notes || '';
+        document.getElementById('editScheduleModal').classList.add('show');
+    }
+    function closeEditScheduleModal() {
+        document.getElementById('editScheduleModal').classList.remove('show');
     }
 
     window.addEventListener('click', function(e) {

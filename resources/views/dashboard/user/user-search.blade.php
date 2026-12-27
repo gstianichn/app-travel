@@ -43,7 +43,7 @@
                             $seatsLeft = (int) $schedule->available_seats;
                             $facilities = array_slice((array) ($schedule->vehicle?->facilities ?? []), 0, 3);
                         @endphp
-                        <li class="grid gap-4 py-5 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:items-center">
+                        <li class="grid gap-4 py-5 px-4 -mx-4 rounded-xl transition-colors duration-150 hover:bg-slate-200/70 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:items-center">
                             <p class="text-2xl font-extrabold text-slate-900 tabular-nums">
                                 {{ $schedule->departureCarbon()->format('H:i') }}
                                 <span class="block text-base font-semibold text-slate-500">tiba {{ str_replace(' WIB', '', $schedule->estimatedArrivalTime()) }}</span>
@@ -69,7 +69,9 @@
                                     {{ $schedule->formattedEffectivePrice() }}
                                     <span class="block text-sm font-normal text-slate-500 sm:text-right">per orang</span>
                                 </p>
-                                <a href="{{ route('dashboard.user.booking.pilih-kursi', ['schedule' => $schedule->id, 'passengers' => $passengerCount]) }}" class="lp-btn lp-btn--green">Pilih kursi</a>
+                                <a href="{{ route('dashboard.user.booking.pilih-kursi', ['schedule' => $schedule->id, 'passengers' => $passengerCount]) }}"
+                                   onclick="window.TravelFeedback?.playAction(false)"
+                                   class="lp-btn lp-btn--green">Pilih kursi</a>
                             </div>
                         </li>
                     @endforeach
@@ -106,6 +108,29 @@
                             </ol>
                         </div>
                     @endif
+                </div>
+            @endif
+
+            @if ($fullSchedules->isNotEmpty())
+                <div class="space-y-2">
+                    <h3 class="text-lg font-extrabold text-slate-700">Jadwal penuh</h3>
+                    <ol class="divide-y divide-slate-200 border-y border-slate-200">
+                        @foreach ($fullSchedules as $fullSchedule)
+                            <li class="flex flex-wrap items-center justify-between gap-4 py-4 text-slate-500">
+                                <p class="font-bold">
+                                    <span class="text-xl tabular-nums">{{ $fullSchedule->departureCarbon()->format('H:i') }}</span>
+                                    {{ $fullSchedule->route?->origin?->name }} ke {{ $fullSchedule->route?->destination?->name }}
+                                    <span class="block text-sm font-semibold">{{ (int) $fullSchedule->available_seats }} kursi tersisa</span>
+                                </p>
+                                <button type="button"
+                                        aria-disabled="true"
+                                        data-schedule-full
+                                        data-full-message="Jadwal {{ $fullSchedule->departureCarbon()->format('H:i') }} sudah penuh untuk {{ $passengerCount }} penumpang. Silakan pilih jam atau tanggal lain."
+                                        onclick="window.TravelFeedback?.playWarning(); window.TravelFeedback?.toast(this.dataset.fullMessage, 'error', 'Jadwal Penuh')"
+                                        class="lp-btn cursor-not-allowed border-2 border-slate-400 bg-slate-300 text-slate-600 hover:bg-slate-400/70">Penuh</button>
+                            </li>
+                        @endforeach
+                    </ol>
                 </div>
             @endif
         </section>

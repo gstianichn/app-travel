@@ -24,10 +24,14 @@ class Schedule extends Model
         'arrival_at',
         'status',
         'trip_status',
+        'departing_at',
         'pickup_started_at',
         'departed_at',
         'arrived_at',
         'completed_at',
+        'cancelled_at',
+        'cancellation_reason',
+        'cancelled_by',
         'current_latitude',
         'current_longitude',
         'last_gps_at',
@@ -40,10 +44,12 @@ class Schedule extends Model
             'departure_time' => 'datetime:H:i',
             'departure_at' => 'datetime',
             'arrival_at' => 'datetime',
+            'departing_at' => 'datetime',
             'pickup_started_at' => 'datetime',
             'departed_at' => 'datetime',
             'arrived_at' => 'datetime',
             'completed_at' => 'datetime',
+            'cancelled_at' => 'datetime',
             'last_gps_at' => 'datetime',
             'current_latitude' => 'decimal:7',
             'current_longitude' => 'decimal:7',
@@ -97,16 +103,16 @@ class Schedule extends Model
         $vehicle->ensureSeatsExist();
         $seats = $vehicle->seats()->orderBy('seat_row')->orderBy('seat_column')->get();
 
-        // Cari semua passenger yang memesan jadwal ini di booking yang aktif (tidak dibatalkan)
+        // Cari semua passenger yang memesan jadwal ini di booking yang aktif (tidak dibatalkan / kedaluwarsa / gagal)
         $activeBookings = $this->bookings()
             ->with(['passengers.seat', 'user'])
-            ->whereNotIn('status', ['Cancelled', 'cancelled'])
+            ->whereNotIn('status', ['Cancelled', 'cancelled', 'Expired', 'expired', 'Failed', 'failed'])
             ->get();
 
         $occupiedSeats = [];
         foreach ($activeBookings as $booking) {
             $bookingStatusLower = strtolower($booking->status);
-            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed']);
+            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed', 'refund_pending']);
 
             foreach ($booking->passengers as $passenger) {
                 if ($passenger->seat_id) {
@@ -167,7 +173,7 @@ class Schedule extends Model
 
         $occupiedCount = BookingPassenger::whereHas('booking', function ($q) {
             $q->where('schedule_id', $this->id)
-                ->whereNotIn('status', ['Cancelled', 'cancelled']);
+                ->whereNotIn('status', ['Cancelled', 'cancelled', 'Expired', 'expired', 'Failed', 'failed']);
         })->count();
 
         $available = max(0, $totalCapacity - $occupiedCount);
@@ -317,6 +323,9 @@ class Schedule extends Model
     public function tripStatusKey(): string
     {
         $status = strtolower($this->trip_status ?? 'scheduled');
+        if (in_array($status, ['departing', 'segera_berangkat'])) {
+            return 'departing';
+        }
         if (in_array($status, ['pickup', 'mulai_jemput', 'jemput'])) {
             return 'pickup';
         }
@@ -329,6 +338,9 @@ class Schedule extends Model
         if (in_array($status, ['completed', 'selesai', 'finish'])) {
             return 'completed';
         }
+        if (in_array($status, ['cancelled', 'dibatalkan', 'batal'])) {
+            return 'cancelled';
+        }
 
         return 'scheduled';
     }
@@ -339,10 +351,12 @@ class Schedule extends Model
     public function tripStatusLabel(): string
     {
         return match ($this->tripStatusKey()) {
+            'departing' => 'Segera Berangkat',
             'pickup' => 'Proses Penjemputan',
             'departed' => 'Dalam Perjalanan',
             'arrived' => 'Tiba di Tujuan',
             'completed' => 'Perjalanan Selesai',
+            'cancelled' => 'Dibatalkan',
             default => 'Menunggu Keberangkatan',
         };
     }
@@ -353,10 +367,12 @@ class Schedule extends Model
     public function tripStatusBadgeClass(): string
     {
         return match ($this->tripStatusKey()) {
+            'departing' => 'badge-status-pickup',
             'pickup' => 'badge-status-pickup',
             'departed' => 'badge-status-departed',
             'arrived' => 'badge-status-arrived',
             'completed' => 'badge-status-completed',
+            'cancelled' => 'badge-status-scheduled',
             default => 'badge-status-scheduled',
         };
     }
@@ -435,7 +451,7 @@ class Schedule extends Model
         // 2. Titik Jemput Penumpang (Dihimpun dari manifes penumpang aktif)
         $passengers = BookingPassenger::whereHas('booking', function ($q) {
             $q->where('schedule_id', $this->id)
-                ->whereNotIn('status', ['Cancelled', 'cancelled']);
+                ->whereNotIn('status', ['Cancelled', 'cancelled', 'Expired', 'expired', 'Failed', 'failed']);
         })->with(['booking.user', 'seat'])->get();
 
         $pickupGroups = [];
@@ -516,16 +532,20 @@ class Schedule extends Model
             return;
         }
 
-        $vehicles = Vehicle::whereIn('status', ['siap_jalan', 'beroperasi', 'ready', 'active'])->get();
+        $vehicles = Vehicle::whereIn('status', ['siap_jalan', 'beroperasi', 'ready', 'active', 'available', 'Available'])->get();
         if ($vehicles->isEmpty()) {
             return;
         }
 
-        $driver = Driver::where('status', 'standby')->first() ?? Driver::first();
+        $drivers = Driver::where('status', 'standby')->get();
+        if ($drivers->isEmpty()) {
+            $drivers = Driver::all();
+        }
 
-        $standardTimes = ['07:00', '10:00', '14:00', '18:30'];
+        $standardTimes = ['07:00', '10:00', '14:00', '18:30', '20:30'];
         foreach ($standardTimes as $idx => $time) {
             $vehicle = $vehicles[$idx % $vehicles->count()];
+            $driver = $drivers->isNotEmpty() ? $drivers[$idx % $drivers->count()] : null;
             $seatCap = $vehicle->capacity ?: 10;
             $vehicle->ensureSeatsExist();
 
@@ -535,12 +555,61 @@ class Schedule extends Model
                 'departure_time' => $time,
                 'vehicle_id' => $vehicle->id,
                 'driver_id' => $driver?->id,
-                'available_seats' => max(4, $seatCap - 2),
+                'available_seats' => $seatCap,
                 'price' => $route->price ?: 125000,
                 'status' => 'Scheduled',
                 'trip_status' => 'scheduled',
                 'notes' => 'Keberangkatan reguler armada '.$vehicle->name.'.',
             ]);
+        }
+    }
+
+    /**
+     * Memastikan jadwal keberangkatan aktif tersedia untuk hari ini dan beberapa hari ke depan
+     * apabila armada dan rute aktif sudah terdaftar di database.
+     */
+    public static function ensureUpcomingSchedulesExist(int $daysAhead = 2): void
+    {
+        $vehicles = Vehicle::whereIn('status', ['siap_jalan', 'beroperasi', 'ready', 'active', 'available', 'Available'])->get();
+        if ($vehicles->isEmpty()) {
+            return;
+        }
+
+        $activeRoutes = Route::where(function ($q) {
+            $q->where('is_active', true)->orWhereNull('is_active');
+        })->orderBy('id')->get();
+
+        if ($activeRoutes->isEmpty()) {
+            return;
+        }
+
+        $today = Carbon::today();
+
+        if (app()->runningUnitTests()) {
+            $hasFutureSchedule = static::whereDate('departure_date', '>=', $today)
+                ->whereNotIn('status', ['Cancelled', 'cancelled', 'Completed', 'completed'])
+                ->get()
+                ->contains(fn (self $s) => $s->departureCarbon()->greaterThanOrEqualTo(now()->subMinutes(15)));
+
+            if ($hasFutureSchedule) {
+                return;
+            }
+        }
+
+        for ($d = 0; $d <= $daysAhead; $d++) {
+            $targetDate = $today->copy()->addDays($d)->toDateString();
+
+            $existingForDate = static::whereDate('departure_date', $targetDate)
+                ->whereNotIn('status', ['Cancelled', 'cancelled', 'Completed', 'completed'])
+                ->count();
+
+            if ($existingForDate >= min(4, $activeRoutes->count())) {
+                continue;
+            }
+
+            foreach ($activeRoutes as $route) {
+                static::ensureSchedulesExistForDateAndRoute($route, $targetDate);
+            }
         }
     }
 }

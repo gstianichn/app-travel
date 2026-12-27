@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AppSetting;
 use App\Models\Booking;
 use App\Models\BookingPassenger;
+use App\Models\CsConversation;
+use App\Models\CsMessage;
+use App\Models\CustomerComplaint;
 use App\Models\Driver;
 use App\Models\Location;
 use App\Models\LoginSession;
@@ -19,7 +22,9 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Notifications\BookingStatusNotification;
+use App\Notifications\DriverOperationalNotification;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -49,21 +54,67 @@ class AdminDashboardController extends Controller
             ->take(5)
             ->get();
 
-        // 1. Metrik Utama Hari Ini
+        // 1. Metrik Utama Hari Ini & Total Pendapatan Semua Transaksi Masuk
         $today = now()->startOfDay();
+        $tomorrow = now()->addDay()->startOfDay();
 
-        $ticketsSoldToday = Booking::whereDate('created_at', $today)
-            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-            ->sum('total_passenger');
-        if ($ticketsSoldToday <= 0) {
-            $ticketsSoldToday = Booking::whereDate('created_at', $today)
-                ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-                ->count();
+        $paidBookingStatuses = ['Paid', 'Confirmed', 'paid', 'confirmed', 'success', 'Success', 'lunas', 'Lunas', 'completed', 'Completed'];
+        $paidPaymentStatuses = ['paid', 'Paid', 'success', 'Success', 'settlement', 'Settlement', 'lunas', 'Lunas'];
+        $excludedBookingStatuses = ['cancelled', 'Cancelled', 'batal', 'Batal', 'expired', 'Expired', 'failed', 'Failed'];
+
+        $paidBookingsQuery = Booking::query()
+            ->where(function ($q) use ($paidBookingStatuses, $paidPaymentStatuses) {
+                $q->whereIn('status', $paidBookingStatuses)
+                    ->orWhereHas('payment', fn ($pq) => $pq->whereIn('status', $paidPaymentStatuses));
+            })
+            ->whereNotIn('status', $excludedBookingStatuses);
+
+        $totalRevenue = (float) (clone $paidBookingsQuery)->sum('total_price');
+        $totalPaidTransactions = (clone $paidBookingsQuery)->count();
+        $totalTicketsSold = (int) (clone $paidBookingsQuery)->sum('total_passenger');
+        if ($totalTicketsSold <= 0) {
+            $totalTicketsSold = $totalPaidTransactions;
         }
 
-        $revenueToday = Booking::whereDate('created_at', $today)
-            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success'])
-            ->sum('total_price');
+        $todayPaidQuery = (clone $paidBookingsQuery)
+            ->where(function ($q) use ($today) {
+                $q->whereDate('created_at', $today)
+                    ->orWhereHas('payment', fn ($pq) => $pq->whereDate('paid_at', $today));
+            });
+
+        $ticketsSoldToday = (clone $todayPaidQuery)->sum('total_passenger');
+        if ($ticketsSoldToday <= 0) {
+            $ticketsSoldToday = (clone $todayPaidQuery)->count();
+        }
+
+        $revenueToday = (float) (clone $todayPaidQuery)->sum('total_price');
+
+        // Booking & Daftar Penumpang Hari Ini dan Besok (berdasarkan tanggal keberangkatan)
+        $bookingRelations = [
+            'passengers.seat',
+            'schedule.route.origin',
+            'schedule.route.destination',
+            'schedule.vehicle',
+            'user',
+            'payment',
+        ];
+
+        $todayBookings = Booking::with($bookingRelations)
+            ->whereNotIn('status', $excludedBookingStatuses)
+            ->whereHas('schedule', fn ($q) => $q->whereDate('departure_date', $today))
+            ->get()
+            ->sortBy(fn (Booking $b) => (string) ($b->schedule?->departure_time ?? '99:99'))
+            ->values();
+
+        $tomorrowBookings = Booking::with($bookingRelations)
+            ->whereNotIn('status', $excludedBookingStatuses)
+            ->whereHas('schedule', fn ($q) => $q->whereDate('departure_date', $tomorrow))
+            ->get()
+            ->sortBy(fn (Booking $b) => (string) ($b->schedule?->departure_time ?? '99:99'))
+            ->values();
+
+        $todayPassengerCount = $todayBookings->sum(fn (Booking $b) => max($b->passengers->count(), (int) $b->total_passenger));
+        $tomorrowPassengerCount = $tomorrowBookings->sum(fn (Booking $b) => max($b->passengers->count(), (int) $b->total_passenger));
 
         // Jumlah armada yang dijadwalkan jalan hari ini
         $activeFleetCount = Schedule::whereDate('departure_date', $today)
@@ -123,7 +174,14 @@ class AdminDashboardController extends Controller
                 'totalBookings',
                 'recentUsers',
                 'ticketsSoldToday',
+                'totalTicketsSold',
                 'revenueToday',
+                'totalRevenue',
+                'totalPaidTransactions',
+                'todayBookings',
+                'tomorrowBookings',
+                'todayPassengerCount',
+                'tomorrowPassengerCount',
                 'activeFleetCount',
                 'emptySeatsToday',
                 'upcomingSchedules',
@@ -335,6 +393,9 @@ class AdminDashboardController extends Controller
                 'nullable',
                 'string',
                 'max:20',
+                'min:11',
+                'max:13',
+                'regex:/^08[0-9]{9,11}$/',
             ],
 
             'password' => [
@@ -511,6 +572,20 @@ class AdminDashboardController extends Controller
                 'nullable',
                 'string',
                 'max:20',
+                'min:11',
+                'max:13',
+                'regex:/^08[0-9]{9,11}$/',
+            ],
+
+            'role' => [
+                'required',
+                Rule::in([
+                    'admin',
+                    'staff',
+                    'cs',
+                    'driver',
+                    'user',
+                ]),
             ],
 
             'password' => [
@@ -538,6 +613,10 @@ class AdminDashboardController extends Controller
 
             'email.unique' => 'Email sudah digunakan.',
 
+            'role.required' => 'Role wajib dipilih.',
+
+            'role.in' => 'Role tidak valid.',
+
             'password.min' => 'Password minimal 8 karakter.',
 
             'password.confirmed' => 'Konfirmasi password tidak sesuai.',
@@ -561,8 +640,15 @@ class AdminDashboardController extends Controller
         $user->phone =
             $validated['phone'] ?? null;
 
+        $user->role =
+            $validated['role'];
+
         $user->status =
             $validated['status'];
+
+        if ($user->role !== 'user' && empty($user->access_code)) {
+            $user->access_code = Hash::make('ACCESS-'.strtoupper(Str::random(6)));
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -688,6 +774,15 @@ class AdminDashboardController extends Controller
                 );
         }
 
+        if ($user->bookings()->exists() || $user->refunds()->exists()) {
+            return redirect()
+                ->back()
+                ->with(
+                    'error',
+                    'Akun pelanggan tidak dapat dihapus karena memiliki riwayat pemesanan atau transaksi keuangan. Anda dapat menonaktifkan status akun pelanggan.'
+                );
+        }
+
         $user->delete();
 
         return redirect()
@@ -790,7 +885,7 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['required', 'string', 'max:20'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'branch' => ['required', 'string', 'max:255'],
             'position' => ['nullable', 'string', 'max:255'],
             'access_code' => ['nullable', 'string', 'max:50'],
@@ -803,6 +898,7 @@ class AdminDashboardController extends Controller
             'email.email' => 'Format email tidak valid.',
             'email.unique' => 'Email ini sudah terdaftar pada sistem.',
             'phone.required' => 'Nomor kontak / WhatsApp wajib diisi.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'branch.required' => 'Penempatan cabang / loket wajib dipilih.',
             'password.required' => 'Kata sandi akun wajib diisi.',
             'password.min' => 'Kata sandi minimal 8 karakter.',
@@ -880,7 +976,7 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($staff->id)],
-            'phone' => ['required', 'string', 'max:20'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'branch' => ['required', 'string', 'max:255'],
             'position' => ['nullable', 'string', 'max:255'],
             'access_code' => ['nullable', 'string', 'max:50'],
@@ -893,7 +989,9 @@ class AdminDashboardController extends Controller
             'email.required' => 'Alamat email wajib diisi.',
             'email.unique' => 'Email ini sudah digunakan oleh akun lain.',
             'phone.required' => 'Nomor kontak / WhatsApp wajib diisi.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'branch.required' => 'Penempatan cabang / loket wajib dipilih.',
+            'access_code.max' => 'Kode akses maksimal 50 karakter.',
             'status.required' => 'Status kepegawaian wajib ditentukan.',
             'password.min' => 'Kata sandi baru minimal 8 karakter.',
             'password.confirmed' => 'Konfirmasi kata sandi baru tidak sesuai.',
@@ -906,6 +1004,8 @@ class AdminDashboardController extends Controller
         $staff->position = $validated['position'] ?? $staff->position;
         if ($request->filled('access_code')) {
             $staff->access_code = Hash::make($validated['access_code']);
+        } elseif (empty($staff->access_code)) {
+            $staff->access_code = Hash::make('STF-'.date('Y').'-'.strtoupper(Str::random(4)));
         }
         $staff->status = $validated['status'];
         $staff->permissions = $request->input('permissions', []);
@@ -1079,13 +1179,14 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'phone' => ['required', 'string', 'max:20'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'password' => ['required', 'string', 'min:8'],
+            'access_code' => ['nullable', 'string', 'max:50'],
             'license_number' => ['required', 'string', 'max:50', 'unique:drivers,license_number'],
             'license_type' => ['required', 'string', 'max:50'],
             'license_expired_at' => ['required', 'date'],
             'emergency_contact_name' => ['required', 'string', 'max:255'],
-            'emergency_contact_phone' => ['required', 'string', 'max:20'],
+            'emergency_contact_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'emergency_contact_relation' => ['required', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -1096,6 +1197,7 @@ class AdminDashboardController extends Controller
             'email.required' => 'Alamat email login wajib diisi.',
             'email.unique' => 'Alamat email ini sudah terdaftar.',
             'phone.required' => 'Nomor WhatsApp pengemudi wajib diisi.',
+            'phone.regex' => 'Nomor WhatsApp pengemudi tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'password.required' => 'Kata sandi login wajib diisi.',
             'password.min' => 'Kata sandi minimal 8 karakter.',
             'license_number.required' => 'Nomor SIM wajib diisi.',
@@ -1104,6 +1206,7 @@ class AdminDashboardController extends Controller
             'license_expired_at.required' => 'Masa berlaku SIM wajib diisi.',
             'emergency_contact_name.required' => 'Nama kontak darurat keluarga wajib diisi.',
             'emergency_contact_phone.required' => 'Nomor telepon kontak darurat wajib diisi.',
+            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'emergency_contact_relation.required' => 'Hubungan kontak darurat keluarga wajib diisi.',
             'status.required' => 'Status kerja pengemudi wajib ditentukan.',
             'photo.image' => 'File foto harus berupa gambar valid.',
@@ -1115,7 +1218,9 @@ class AdminDashboardController extends Controller
             $photoPath = $request->file('photo')->store('drivers', 'public');
         }
 
-        $rawDriverCode = 'DRV-'.date('Y').'-'.strtoupper(Str::random(4));
+        $rawDriverCode = ! empty($validated['access_code'])
+            ? $validated['access_code']
+            : 'DRV-'.date('Y').'-'.strtoupper(Str::random(4));
 
         $userDriver = User::create([
             'name' => $validated['name'],
@@ -1161,7 +1266,56 @@ class AdminDashboardController extends Controller
             ->latest()
             ->paginate(8);
 
-        return view('dashboard.admin.kelola-driver.show', compact('driver', 'admin', 'schedules'));
+        // Daftar penumpang aktif yang sedang terdata di akun driver (tersinkronisasi langsung dengan tabel Daftar Penumpang Driver)
+        $activeDriverBookings = Booking::with([
+            'schedule.route.origin',
+            'schedule.route.destination',
+            'schedule.vehicle',
+            'passengers.seat',
+            'user',
+            'payment',
+            'ticket',
+        ])
+            ->whereHas('schedule', function ($q) use ($driver) {
+                $q->where('driver_id', $driver->id)
+                    ->whereDate('departure_date', '>=', Carbon::today()->subDays(1))
+                    ->whereNotIn('trip_status', ['completed', 'cancelled'])
+                    ->whereNotIn('status', ['completed', 'Completed', 'Cancelled', 'cancelled', 'Selesai', 'selesai']);
+            })
+            ->whereNotIn('status', ['Cancelled', 'cancelled', 'batal', 'Batal', 'refunded', 'Refunded'])
+            ->latest()
+            ->get();
+
+        $driverPassengers = collect();
+        foreach ($activeDriverBookings as $b) {
+            $sched = $b->schedule;
+            $bookingStatusLower = strtolower((string) $b->status);
+            $paymentStatusLower = strtolower((string) ($b->payment?->status ?? ''));
+            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'completed', 'checked_in', 'boarded', 'selesai'], true)
+                || in_array($paymentStatusLower, ['paid', 'success', 'settlement', 'lunas'], true);
+
+            foreach ($b->passengers as $p) {
+                $driverPassengers->push((object) [
+                    'id' => $p->id,
+                    'booking_id' => $b->id,
+                    'booking_code' => $b->booking_code,
+                    'schedule_id' => $sched?->id,
+                    'qr_code' => $b->ticket?->qr_code ?: $b->booking_code,
+                    'name' => $p->name,
+                    'phone' => $p->phone ?: ($b->user?->phone ?? '-'),
+                    'seat_number' => $p->seat?->seat_number ?? '-',
+                    'dropoff_point' => $p->dropoffLabel(),
+                    'route_label' => ($sched?->route?->origin?->name ?? 'Asal').' → '.($sched?->route?->destination?->name ?? 'Tujuan'),
+                    'departure_date' => $sched?->departure_date ? $sched->departure_date->format('d M Y') : '-',
+                    'departure_time' => $sched ? $sched->formattedDepartureTime() : '-',
+                    'arrival_time' => $sched ? $sched->estimatedArrivalTime() : '-',
+                    'is_paid' => $isPaid,
+                    'boarding_status' => $p->boarding_status ?: 'belum_hadir',
+                ]);
+            }
+        }
+
+        return view('dashboard.admin.kelola-driver.show', compact('driver', 'admin', 'schedules', 'driverPassengers'));
     }
 
     /**
@@ -1186,13 +1340,14 @@ class AdminDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($userId)],
-            'phone' => ['required', 'string', 'max:20'],
+            'phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'password' => ['nullable', 'string', 'min:8'],
+            'access_code' => ['nullable', 'string', 'max:50'],
             'license_number' => ['required', 'string', 'max:50', Rule::unique('drivers', 'license_number')->ignore($driver->id)],
             'license_type' => ['required', 'string', 'max:50'],
             'license_expired_at' => ['required', 'date'],
             'emergency_contact_name' => ['required', 'string', 'max:255'],
-            'emergency_contact_phone' => ['required', 'string', 'max:20'],
+            'emergency_contact_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'emergency_contact_relation' => ['required', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:500'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -1202,11 +1357,13 @@ class AdminDashboardController extends Controller
             'name.required' => 'Nama lengkap pengemudi wajib diisi.',
             'email.required' => 'Alamat email login wajib diisi.',
             'phone.required' => 'Nomor WhatsApp pengemudi wajib diisi.',
+            'phone.regex' => 'Nomor WhatsApp pengemudi tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'license_number.required' => 'Nomor SIM wajib diisi.',
             'license_type.required' => 'Jenis SIM wajib dipilih.',
             'license_expired_at.required' => 'Masa berlaku SIM wajib diisi.',
             'emergency_contact_name.required' => 'Nama kontak darurat keluarga wajib diisi.',
             'emergency_contact_phone.required' => 'Nomor telepon kontak darurat wajib diisi.',
+            'emergency_contact_phone.regex' => 'Nomor telepon kontak darurat tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
             'emergency_contact_relation.required' => 'Hubungan kontak darurat keluarga wajib diisi.',
             'status.required' => 'Status kerja pengemudi wajib ditentukan.',
             'photo.image' => 'File foto harus berupa gambar valid.',
@@ -1219,6 +1376,11 @@ class AdminDashboardController extends Controller
             $driver->user->phone = $validated['phone'];
             if (! empty($validated['password'])) {
                 $driver->user->password = Hash::make($validated['password']);
+            }
+            if ($request->filled('access_code')) {
+                $driver->user->access_code = Hash::make($validated['access_code']);
+            } elseif (empty($driver->user->access_code)) {
+                $driver->user->access_code = Hash::make('DRV-'.date('Y').'-'.strtoupper(Str::random(4)));
             }
             $driver->user->save();
         }
@@ -1453,6 +1615,8 @@ class AdminDashboardController extends Controller
             'notes' => $validated['notes'] ?? null,
         ]);
 
+        $vehicle->ensureSeatsExist();
+
         return redirect()
             ->route('dashboard.admin.memantau-kendaraan.show', $vehicle->id)
             ->with('success', "Unit armada {$vehicle->plate_number} ({$vehicle->name}) berhasil ditambahkan ke sistem.");
@@ -1550,6 +1714,8 @@ class AdminDashboardController extends Controller
         $vehicle->notes = $validated['notes'] ?? null;
         $vehicle->save();
 
+        $vehicle->ensureSeatsExist();
+
         return redirect()
             ->route('dashboard.admin.memantau-kendaraan.show', $vehicle->id)
             ->with('success', "Data dan kelaikan armada {$vehicle->plate_number} berhasil diperbarui.");
@@ -1587,14 +1753,25 @@ class AdminDashboardController extends Controller
                 ->with('error', "Unit {$plate} tidak dapat dihapus karena memiliki riwayat jadwal atau transaksi terkait. Anda dapat menonaktifkan status armada ini sebagai gantinya.");
         }
 
-        try {
-            if ($vehicle->photo && Storage::disk('public')->exists($vehicle->photo)) {
-                Storage::disk('public')->delete($vehicle->photo);
-            }
+        $seatIds = $vehicle->seats()->pluck('id');
+        if ($seatIds->isNotEmpty() && BookingPassenger::whereIn('seat_id', $seatIds)->exists()) {
+            return redirect()
+                ->back()
+                ->with('error', "Unit {$plate} tidak dapat dihapus karena data kursinya masih terhubung dengan riwayat penumpang.");
+        }
 
-            // Hapus relasi kursi
-            $vehicle->seats()->delete();
-            $vehicle->delete();
+        $photoPath = $vehicle->photo;
+
+        try {
+            DB::transaction(function () use ($vehicle) {
+                // Hapus relasi kursi dan data kendaraan
+                $vehicle->seats()->delete();
+                $vehicle->delete();
+            });
+
+            if ($photoPath && Storage::disk('public')->exists($photoPath)) {
+                Storage::disk('public')->delete($photoPath);
+            }
         } catch (\Throwable $e) {
             return redirect()
                 ->back()
@@ -1623,10 +1800,10 @@ class AdminDashboardController extends Controller
         $today = now()->startOfDay();
         $totalBookings = Booking::count();
         $todayPaidBookings = Booking::whereDate('created_at', $today)
-            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success', 'lunas'])
+            ->whereIn('status', ['Paid', 'Confirmed', 'paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded'])
             ->count();
         $pendingBookings = Booking::whereIn('status', ['Pending', 'pending'])->count();
-        $walkInBookings = Booking::whereIn('source', ['walk_in', 'whatsapp', 'phone', 'loket'])->count();
+        $walkInBookings = Booking::whereIn('source', ['walk_in', 'whatsapp', 'phone', 'loket', 'offline'])->count();
 
         $query = Booking::with([
             'user',
@@ -1634,6 +1811,7 @@ class AdminDashboardController extends Controller
             'schedule.route.destination',
             'schedule.travelRoute',
             'schedule.vehicle',
+            'schedule.driver.user',
             'passengers.seat',
             'payment',
             'ticket',
@@ -1758,13 +1936,17 @@ class AdminDashboardController extends Controller
             'selected_seats' => ['required', 'array', 'min:1'],
             'selected_seats.*' => ['integer', 'exists:seats,id'],
             'customer_name' => ['required', 'string', 'max:100'],
-            'customer_phone' => ['required', 'string', 'max:20'],
+            'customer_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'customer_email' => ['nullable', 'email', 'max:100'],
             'source' => ['required', Rule::in(['walk_in', 'whatsapp', 'phone'])],
             'payment_method' => ['required', Rule::in(['Cash', 'Transfer Bank', 'QRIS'])],
             'payment_status' => ['required', Rule::in(['paid', 'pending'])],
             'notes' => ['nullable', 'string', 'max:500'],
             'passengers' => ['nullable', 'array'],
+            'passengers.*.phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
+        ], [
+            'customer_phone.regex' => 'Nomor telepon pemesan tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'passengers.*.phone.regex' => 'Nomor HP penumpang hanya boleh berisi angka (8-20 digit).',
         ]);
 
         return DB::transaction(function () use ($validated, $request) {
@@ -1775,6 +1957,16 @@ class AdminDashboardController extends Controller
                 ->firstOrFail();
 
             Seat::whereIn('id', $validated['selected_seats'])->lockForUpdate()->get();
+
+            // Validasi kepemilikan kursi terhadap armada jadwal
+            $validSeatsCount = Seat::where('vehicle_id', $schedule->vehicle_id)
+                ->whereIn('id', $validated['selected_seats'])
+                ->count();
+            if ($validSeatsCount !== count($validated['selected_seats'])) {
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Kursi yang dipilih bukan merupakan bagian dari armada jadwal ini.');
+            }
 
             // Validasi tabrakan kursi: pastikan kursi belum terisi di jadwal ini
             $alreadyBooked = BookingPassenger::whereHas('booking', function ($q) use ($schedule) {
@@ -1788,17 +1980,21 @@ class AdminDashboardController extends Controller
                     ->with('error', 'Salah satu atau lebih kursi yang Anda pilih telah dipesan oleh penumpang lain. Silakan pilih kursi kosong.');
             }
 
-            // Cari atau buat akun user pelanggan
+            // Cari atau buat akun user pelanggan (khusus role user agar tidak menempel ke akun staf/driver)
             $phone = trim($validated['customer_phone']);
-            $customerUser = User::where('phone', $phone)->first();
+            $customerUser = User::where('role', 'user')->where('phone', $phone)->first();
             if (! $customerUser && ! empty($validated['customer_email'])) {
-                $customerUser = User::where('email', $validated['customer_email'])->first();
+                $customerUser = User::where('role', 'user')->where('email', $validated['customer_email'])->first();
             }
 
             if (! $customerUser) {
                 $email = ! empty($validated['customer_email'])
                     ? $validated['customer_email']
                     : ('guest_'.time().'_'.rand(100, 999).'@travel.test');
+
+                if (User::where('email', $email)->exists()) {
+                    $email = 'guest_'.time().'_'.rand(100, 999).'@travel.test';
+                }
 
                 $customerUser = User::create([
                     'name' => $validated['customer_name'],
@@ -1810,10 +2006,10 @@ class AdminDashboardController extends Controller
                 ]);
             }
 
-            // Hitung tarif tiket
-            $routePrice = $schedule->route?->price ?? 100000;
+            // Hitung tarif tiket (mengikuti harga khusus jadwal / akhir pekan seperti booking online)
+            $unitPrice = $schedule->effectivePrice();
             $passengerCount = count($validated['selected_seats']);
-            $totalPrice = $routePrice * $passengerCount;
+            $totalPrice = $unitPrice * $passengerCount;
 
             // Generate kode booking unik
             $bookingCode = 'TRV-'.strtoupper(Str::random(4)).'-'.rand(1000, 9999);
@@ -1852,7 +2048,10 @@ class AdminDashboardController extends Controller
                     'seat_id' => $seatId,
                     'name' => $pName,
                     'phone' => $pPhone,
+                    'pickup_point' => $schedule->route?->origin?->name,
+                    'dropoff_point' => $schedule->route?->destination?->name,
                     'special_request' => $pSpecial,
+                    'boarding_status' => 'belum_hadir',
                 ]);
             }
 
@@ -1878,6 +2077,24 @@ class AdminDashboardController extends Controller
 
             // Perbarui sisa kursi jadwal
             $schedule->recalculateAvailableSeats();
+
+            // Kirim notifikasi langsung ke akun driver yang bertugas pada jadwal ini
+            $schedule->loadMissing(['driver.user', 'route.origin', 'route.destination']);
+            if ($schedule->driver?->user) {
+                $schedule->driver->user->notify(new DriverOperationalNotification(
+                    title: 'Penumpang Baru Masuk dari Admin',
+                    message: "{$passengerCount} penumpang baru ({$booking->booking_code}) ditambahkan ke jadwal {$schedule->formattedDepartureTime()} rute ".($schedule->route?->origin?->name ?? 'Asal').' → '.($schedule->route?->destination?->name ?? 'Tujuan').'.',
+                    statusType: 'new_passenger',
+                    deepLinkUrl: route('dashboard.driver.penumpang', ['schedule_id' => $schedule->id]),
+                    actionLabel: 'Lihat Daftar Penumpang',
+                    meta: [
+                        'booking_id' => $booking->id,
+                        'booking_code' => $booking->booking_code,
+                        'schedule_id' => $schedule->id,
+                        'passenger_count' => $passengerCount,
+                    ]
+                ));
+            }
 
             return redirect()
                 ->route('dashboard.admin.pemesanan.show', $booking->id)
@@ -1975,15 +2192,24 @@ class AdminDashboardController extends Controller
         // Ekstraksi seluruh penumpang pada jadwal ini diurutkan berdasarkan nomor kursi
         $passengers = collect();
         foreach ($schedule->bookings as $b) {
+            $bookingStatusLower = strtolower((string) $b->status);
+            $paymentStatusLower = strtolower((string) ($b->payment?->status ?? ''));
+            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed', 'selesai'], true)
+                || in_array($paymentStatusLower, ['paid', 'success', 'settlement', 'lunas'], true);
+
             foreach ($b->passengers as $p) {
                 $passengers->push([
                     'seat_number' => $p->seat?->seat_number ?? '-',
                     'passenger_name' => $p->name,
                     'phone' => $p->phone ?: ($b->user?->phone ?? '-'),
                     'booking_code' => $b->booking_code,
+                    'qr_code' => $b->ticket?->qr_code ?: $b->booking_code,
+                    'dropoff_point' => $p->dropoffLabel(),
+                    'departure_time' => $schedule->formattedDepartureTime(),
+                    'arrival_time' => $schedule->estimatedArrivalTime(),
                     'booking_id' => $b->id,
                     'payment_status' => $b->statusLabel(),
-                    'is_paid' => in_array(strtolower($b->status), ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed']),
+                    'is_paid' => $isPaid,
                     'special_request' => $p->special_request ?: ($b->notes ?: '-'),
                     'ticket_number' => $b->ticket?->ticket_number ?? '-',
                     'booking_source' => $b->sourceLabel(),
@@ -2058,6 +2284,12 @@ class AdminDashboardController extends Controller
      */
     public function updateRescheduleBooking(Request $request, Booking $booking)
     {
+        if (strtolower($booking->status) === 'cancelled') {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Pemesanan yang telah dibatalkan tidak dapat diubah jadwalnya (reschedule).');
+        }
+
         $validated = $request->validate([
             'new_schedule_id' => ['required', 'exists:schedules,id'],
             'new_seats' => ['required', 'array'],
@@ -2074,6 +2306,30 @@ class AdminDashboardController extends Controller
         $newSchedule = Schedule::with(['route', 'vehicle'])->findOrFail($validated['new_schedule_id']);
         $oldSchedule = $booking->schedule;
 
+        // Cek status jadwal tujuan
+        if (in_array(strtolower($newSchedule->status ?? ''), ['cancelled', 'completed'])) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Jadwal tujuan reschedule tidak aktif atau telah dibatalkan.');
+        }
+
+        // Cek apakah jadwal tujuan sudah lampau
+        if ($newSchedule->departureCarbon()->isPast()) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Jadwal tujuan reschedule sudah lewat dari waktu saat ini.');
+        }
+
+        // Cek apakah kursi yang dipilih merupakan milik armada jadwal tujuan
+        $validSeatsCount = Seat::where('vehicle_id', $newSchedule->vehicle_id)
+            ->whereIn('id', $validated['new_seats'])
+            ->count();
+        if ($validSeatsCount !== count($validated['new_seats'])) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Kursi yang dipilih bukan merupakan bagian dari armada jadwal tujuan.');
+        }
+
         return DB::transaction(function () use ($validated, $booking, $newSchedule, $oldSchedule) {
             // Pastikan kursi baru belum terisi di jadwal baru
             $alreadyBooked = BookingPassenger::whereHas('booking', function ($q) use ($newSchedule) {
@@ -2087,11 +2343,24 @@ class AdminDashboardController extends Controller
                     ->with('error', 'Salah satu kursi yang dipilih pada jadwal baru sudah terisi. Silakan pilih kursi lain.');
             }
 
+            // Hitung selisih harga antara jadwal lama dan jadwal baru
+            $oldPricePerSeat = $oldSchedule ? $oldSchedule->effectivePrice() : ((float) $booking->subtotal / max(1, $booking->total_passenger));
+            $newPricePerSeat = $newSchedule->effectivePrice();
+            $priceDiff = ($newPricePerSeat - $oldPricePerSeat) * $booking->total_passenger;
+            $priceDiffNote = '';
+            if ($priceDiff > 0) {
+                $priceDiffNote = ' | Selisih biaya tambahan: Rp '.number_format($priceDiff, 0, ',', '.');
+                $booking->total_price = (float) $booking->total_price + $priceDiff;
+                $booking->subtotal = (float) $booking->subtotal + $priceDiff;
+            } elseif ($priceDiff < 0) {
+                $priceDiffNote = ' | Selisih lebih: Rp '.number_format(abs($priceDiff), 0, ',', '.');
+            }
+
             // Catat log reschedule
             $oldInfo = ($oldSchedule->route?->origin?->name ?? '').' → '.($oldSchedule->route?->destination?->name ?? '').', '.($oldSchedule->departure_date ? $oldSchedule->departure_date->format('d/m/Y') : '').' '.$oldSchedule->departure_time;
             $newInfo = ($newSchedule->route?->origin?->name ?? '').' → '.($newSchedule->route?->destination?->name ?? '').', '.($newSchedule->departure_date ? $newSchedule->departure_date->format('d/m/Y') : '').' '.$newSchedule->departure_time;
 
-            $notesLog = trim(($booking->notes ? $booking->notes."\n" : '').'[Reschedule '.now()->format('d/m/Y H:i')."] Dari: {$oldInfo} Menjadi: {$newInfo}. Alasan: {$validated['reschedule_reason']}");
+            $notesLog = trim(($booking->notes ? $booking->notes."\n" : '').'[Reschedule '.now()->format('d/m/Y H:i')."] Dari: {$oldInfo} Menjadi: {$newInfo}. Alasan: {$validated['reschedule_reason']}{$priceDiffNote}");
 
             // Update kursi penumpang ke kursi baru
             foreach ($booking->passengers as $idx => $passenger) {
@@ -2129,7 +2398,7 @@ class AdminDashboardController extends Controller
             return redirect()->back()->with('error', 'Pemesanan ini sudah dalam status dibatalkan sebelumnya.');
         }
 
-        $wasPaid = in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas', 'refund_pending']);
+        $wasPaid = in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'refund_pending']);
 
         DB::transaction(function () use ($booking, $wasPaid) {
             $booking->status = 'Cancelled';
@@ -2150,24 +2419,27 @@ class AdminDashboardController extends Controller
                 }
             }
 
-            // Jika pemesanan sudah berbayar, buatkan pencatatan refund otomatis 100% yang langsung disetujui
+            // Jika pemesanan sudah berbayar, buatkan/perbarui pencatatan refund otomatis 100% yang langsung disetujui
             if ($wasPaid) {
-                Refund::create([
-                    'booking_id' => $booking->id,
-                    'user_id' => $booking->user_id,
-                    'original_amount' => $booking->total_price,
-                    'cancellation_fee' => 0,
-                    'refund_percentage' => 100.00,
-                    'amount' => $booking->total_price,
-                    'reason' => 'Dibatalkan oleh Admin. Dana otomatis dikembalikan 100%.',
-                    'bank_name' => $booking->payment?->payment_channel ?? 'Otomatis Gateway',
-                    'account_number' => '-',
-                    'account_holder' => $booking->customerName(),
-                    'status' => 'Disetujui',
-                    'processed_at' => now(),
-                    'processed_by' => Auth::id(),
-                    'admin_note' => 'Pembatalan inisiatif admin/operasional. Pengembalian dana penuh 100%.',
-                ]);
+                $existingRefund = $booking->refund()->first();
+                Refund::updateOrCreate(
+                    ['booking_id' => $booking->id],
+                    [
+                        'user_id' => $booking->user_id,
+                        'original_amount' => $booking->total_price,
+                        'cancellation_fee' => 0,
+                        'refund_percentage' => 100.00,
+                        'amount' => $booking->total_price,
+                        'reason' => $existingRefund?->reason ?: 'Dibatalkan oleh Admin. Dana otomatis dikembalikan 100%.',
+                        'bank_name' => $existingRefund?->bank_name ?: ($booking->payment?->payment_channel ?? 'Otomatis Gateway'),
+                        'account_number' => $existingRefund?->account_number ?: '-',
+                        'account_holder' => $existingRefund?->account_holder ?: $booking->customerName(),
+                        'status' => 'Disetujui',
+                        'processed_at' => now(),
+                        'processed_by' => Auth::id(),
+                        'admin_note' => 'Pembatalan inisiatif admin/operasional. Pengembalian dana penuh 100%.',
+                    ]
+                );
             }
 
             if ($booking->schedule) {
@@ -2351,6 +2623,27 @@ class AdminDashboardController extends Controller
             $admin = Auth::user();
 
             if ($validated['action'] === 'approve') {
+                $booking = $payment->booking;
+
+                // Cek bentrok kursi jika booking sudah sempat batal/kedaluwarsa dan kursinya diambil orang lain
+                if ($booking) {
+                    $seatIds = $booking->passengers()->pluck('seat_id')->filter()->all();
+                    if (! empty($seatIds) && $booking->schedule_id) {
+                        $conflictBooking = BookingPassenger::query()
+                            ->whereIn('seat_id', $seatIds)
+                            ->where('booking_id', '!=', $booking->id)
+                            ->whereHas('booking', function ($q) use ($booking) {
+                                $q->where('schedule_id', $booking->schedule_id)
+                                    ->whereRaw("LOWER(status) IN ('paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed', 'refund_pending')");
+                            })
+                            ->exists();
+
+                        if ($conflictBooking) {
+                            return redirect()->back()->with('error', 'Pembayaran tidak dapat disetujui karena kursi pemesanan ini telah ditempati oleh pemesanan lain.');
+                        }
+                    }
+                }
+
                 $payment->status = 'Success';
                 $payment->paid_at = now();
                 $payment->verified_by = $admin ? $admin->id : null;
@@ -2387,7 +2680,11 @@ class AdminDashboardController extends Controller
 
                 return redirect()->back()->with('success', "Pembayaran untuk tagihan {$payment->order_id} berhasil diverifikasi (Lunas). E-Ticket perjalanan telah resmi diterbitkan.");
             } else {
-                // Reject
+                // Reject: Pembayaran yang sudah lunas tidak dapat ditolak
+                if (in_array(strtolower((string) $payment->status), ['success', 'paid', 'lunas'], true)) {
+                    return redirect()->back()->with('error', 'Pembayaran yang sudah lunas tidak dapat ditolak.');
+                }
+
                 $reason = $validated['rejection_reason'] ?: ($validated['notes'] ?: 'Bukti transfer ditolak oleh admin karena tidak valid.');
                 $payment->status = 'Failed';
                 $payment->verified_by = $admin ? $admin->id : null;
@@ -2426,8 +2723,10 @@ class AdminDashboardController extends Controller
             'proof_image_url' => ['nullable', 'string', 'max:500'],
             'bank_name' => ['nullable', 'string', 'max:100'],
             'account_name' => ['nullable', 'string', 'max:100'],
-            'account_number' => ['nullable', 'string', 'max:50'],
+            'account_number' => ['nullable', 'string', 'max:50', 'regex:/^[0-9\s\-]*$/'],
             'notes' => ['nullable', 'string', 'max:500'],
+        ], [
+            'account_number.regex' => 'Nomor rekening hanya boleh berisi angka, spasi, atau tanda hubung.',
         ]);
 
         if ($request->hasFile('proof_image')) {
@@ -2522,6 +2821,9 @@ class AdminDashboardController extends Controller
                 if ($payment->booking) {
                     $payment->booking->status = 'Expired';
                     $payment->booking->save();
+                    if ($payment->booking->ticket) {
+                        $payment->booking->ticket->update(['status' => 'Cancelled']);
+                    }
                     if ($payment->booking->schedule) {
                         $payment->booking->schedule->recalculateAvailableSeats();
                     }
@@ -2559,13 +2861,13 @@ class AdminDashboardController extends Controller
         // 4 Kartu Metrik
         $totalRoutes = Route::count();
         $activeRoutesCount = Route::where('is_active', true)->count();
-        $totalLocations = Location::count();
+        $totalLocations = Location::where('is_active', true)->count();
         $activeSchedulesCount = Schedule::whereDate('departure_date', '>=', now()->toDateString())
             ->whereNotIn('status', ['Cancelled', 'cancelled', 'Completed', 'completed'])
             ->count();
 
         // Master Data untuk Modal
-        $locations = Location::where('is_active', true)->orderBy('name')->get();
+        $locations = Location::where('is_active', true)->orderBy('city')->orderBy('name')->get();
         $vehicles = Vehicle::where('status', 'siap_jalan')->orderBy('name')->get();
         $drivers = Driver::with('user')->where('status', 'standby')->get();
 
@@ -2924,29 +3226,41 @@ class AdminDashboardController extends Controller
                 $dateStr = $current->toDateString();
 
                 foreach ($times as $time) {
-                    $exists = Schedule::where('route_id', $validated['route_id'])
-                        ->where('vehicle_id', $vehicle->id)
+                    // Cek bentrok armada di rute mana pun pada tanggal & jam yang sama
+                    $vehicleClash = Schedule::where('vehicle_id', $vehicle->id)
                         ->whereDate('departure_date', $dateStr)
                         ->where('departure_time', $time)
                         ->whereNotIn('status', ['Cancelled', 'cancelled'])
                         ->exists();
 
-                    if (! $exists) {
-                        Schedule::create([
-                            'route_id' => $validated['route_id'],
-                            'vehicle_id' => $vehicle->id,
-                            'driver_id' => $validated['driver_id'] ?? null,
-                            'departure_date' => $dateStr,
-                            'departure_time' => $time,
-                            'available_seats' => $vehicle->capacity,
-                            'price' => $validated['price'] ?? null,
-                            'notes' => $validated['notes'] ?? null,
-                            'status' => 'Scheduled',
-                        ]);
-                        $createdCount++;
-                    } else {
-                        $skippedCount++;
+                    // Cek bentrok sopir jika dipilih pada tanggal & jam yang sama
+                    $driverClash = false;
+                    if (! empty($validated['driver_id'])) {
+                        $driverClash = Schedule::where('driver_id', $validated['driver_id'])
+                            ->whereDate('departure_date', $dateStr)
+                            ->where('departure_time', $time)
+                            ->whereNotIn('status', ['Cancelled', 'cancelled'])
+                            ->exists();
                     }
+
+                    if ($vehicleClash || $driverClash) {
+                        $skippedCount++;
+
+                        continue;
+                    }
+
+                    Schedule::create([
+                        'route_id' => $validated['route_id'],
+                        'vehicle_id' => $vehicle->id,
+                        'driver_id' => $validated['driver_id'] ?? null,
+                        'departure_date' => $dateStr,
+                        'departure_time' => $time,
+                        'available_seats' => $vehicle->capacity,
+                        'price' => $validated['price'] ?? null,
+                        'notes' => $validated['notes'] ?? null,
+                        'status' => 'Scheduled',
+                    ]);
+                    $createdCount++;
                 }
 
                 $current->addDay();
@@ -2975,12 +3289,78 @@ class AdminDashboardController extends Controller
         $newVehicle = Vehicle::findOrFail($validated['vehicle_id']);
         $newVehicle->ensureSeatsExist();
 
+        $departureDate = $schedule->departure_date ? Carbon::parse($schedule->departure_date)->toDateString() : null;
+        $departureTimeRaw = $schedule->departure_time instanceof Carbon ? $schedule->departure_time->format('H:i') : (string) $schedule->departure_time;
+        $parts = explode(' ', trim($departureTimeRaw));
+        $departureTime = substr(end($parts), 0, 5);
+
+        // Cek bentrok jam jalan armada selain jadwal ini sendiri
+        $vehicleClash = Schedule::where('vehicle_id', $newVehicle->id)
+            ->where('id', '!=', $schedule->id)
+            ->whereDate('departure_date', $departureDate)
+            ->where('departure_time', 'like', $departureTime.'%')
+            ->whereNotIn('status', ['Cancelled', 'cancelled'])
+            ->exists();
+
+        if ($vehicleClash) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', "Armada {$newVehicle->name} [{$newVehicle->plate_number}] sudah memiliki jadwal keberangkatan lain pada tanggal dan jam tersebut.");
+        }
+
+        // Cek bentrok sopir jika dipilih
+        if (! empty($validated['driver_id'])) {
+            $driverClash = Schedule::where('driver_id', $validated['driver_id'])
+                ->where('id', '!=', $schedule->id)
+                ->whereDate('departure_date', $departureDate)
+                ->where('departure_time', 'like', $departureTime.'%')
+                ->whereNotIn('status', ['Cancelled', 'cancelled'])
+                ->exists();
+
+            if ($driverClash) {
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Sopir yang dipilih sudah ditugaskan pada jadwal lain di tanggal dan jam yang sama.');
+            }
+        }
+
+        // Cek kecukupan kapasitas armada baru terhadap penumpang yang sudah terdaftar
+        $passengers = BookingPassenger::whereHas('booking', function ($q) use ($schedule) {
+            $q->where('schedule_id', $schedule->id)
+                ->whereNotIn('status', ['Cancelled', 'cancelled']);
+        })->with('seat')->get();
+
+        if ($passengers->count() > $newVehicle->capacity) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', "Kapasitas armada baru ({$newVehicle->capacity} kursi) tidak mencukupi untuk jumlah penumpang terdaftar ({$passengers->count()} orang).");
+        }
+
         $schedule->vehicle_id = $newVehicle->id;
         $schedule->driver_id = $validated['driver_id'] ?? null;
         $schedule->save();
 
-        // Jika armada berganti, hitung ulang sisa kursi
+        // Jika armada berganti, sesuaikan pemetaan kursi penumpang dan hitung ulang sisa kursi
         if ($oldVehicleId !== $newVehicle->id) {
+            $newSeatsByNumber = $newVehicle->seats()->get()->keyBy('seat_number');
+            $newSeatsList = $newSeatsByNumber->values();
+            $assignedSeatIds = [];
+
+            foreach ($passengers as $idx => $passenger) {
+                $oldSeatNumber = $passenger->seat?->seat_number;
+                $mappedSeat = null;
+                if ($oldSeatNumber && $newSeatsByNumber->has($oldSeatNumber) && ! in_array($newSeatsByNumber->get($oldSeatNumber)->id, $assignedSeatIds, true)) {
+                    $mappedSeat = $newSeatsByNumber->get($oldSeatNumber);
+                } else {
+                    $mappedSeat = $newSeatsList->first(fn ($s) => ! in_array($s->id, $assignedSeatIds, true)) ?? $newSeatsList->first();
+                }
+
+                if ($mappedSeat) {
+                    $assignedSeatIds[] = $mappedSeat->id;
+                    $passenger->update(['seat_id' => $mappedSeat->id]);
+                }
+            }
+
             $schedule->recalculateAvailableSeats();
         }
 
@@ -2990,45 +3370,135 @@ class AdminDashboardController extends Controller
     }
 
     /**
+     * Memperbarui detail jadwal keberangkatan (rute, tanggal, jam, armada, sopir, tarif, catatan).
+     */
+    public function updateSchedule(Request $request, Schedule $schedule)
+    {
+        $validated = $request->validate([
+            'route_id' => ['required', 'exists:routes,id'],
+            'vehicle_id' => ['required', 'exists:vehicles,id'],
+            'driver_id' => ['nullable', 'exists:drivers,id'],
+            'departure_date' => ['required', 'date'],
+            'departure_time' => ['required', 'date_format:H:i'],
+            'price' => ['nullable', 'numeric', 'min:10000'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $oldVehicleId = $schedule->vehicle_id;
+        $newVehicle = Vehicle::findOrFail($validated['vehicle_id']);
+        $newVehicle->ensureSeatsExist();
+
+        // Cek bentrok jam jalan armada selain jadwal ini sendiri
+        $vehicleClash = Schedule::where('vehicle_id', $newVehicle->id)
+            ->where('id', '!=', $schedule->id)
+            ->whereDate('departure_date', $validated['departure_date'])
+            ->where('departure_time', $validated['departure_time'])
+            ->whereNotIn('status', ['Cancelled', 'cancelled'])
+            ->exists();
+
+        if ($vehicleClash) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', "Armada {$newVehicle->name} [{$newVehicle->plate_number}] sudah memiliki jadwal keberangkatan lain pada tanggal dan jam tersebut.");
+        }
+
+        if (! empty($validated['driver_id'])) {
+            $driverClash = Schedule::where('driver_id', $validated['driver_id'])
+                ->where('id', '!=', $schedule->id)
+                ->whereDate('departure_date', $validated['departure_date'])
+                ->where('departure_time', $validated['departure_time'])
+                ->whereNotIn('status', ['Cancelled', 'cancelled'])
+                ->exists();
+
+            if ($driverClash) {
+                return redirect()->back()
+                    ->withInput()
+                    ->with('error', 'Sopir yang dipilih sudah ditugaskan pada jadwal lain di tanggal dan jam yang sama.');
+            }
+        }
+
+        $schedule->update([
+            'route_id' => $validated['route_id'],
+            'vehicle_id' => $newVehicle->id,
+            'driver_id' => $validated['driver_id'] ?? null,
+            'departure_date' => $validated['departure_date'],
+            'departure_time' => $validated['departure_time'],
+            'price' => $validated['price'] ?? null,
+            'notes' => $validated['notes'] ?? null,
+        ]);
+
+        if ($oldVehicleId !== $newVehicle->id) {
+            $newSeatsByNumber = $newVehicle->seats()->get()->keyBy('seat_number');
+            $newSeatsList = $newSeatsByNumber->values();
+            $passengers = BookingPassenger::whereHas('booking', function ($q) use ($schedule) {
+                $q->where('schedule_id', $schedule->id)
+                    ->whereNotIn('status', ['Cancelled', 'cancelled']);
+            })->with('seat')->get();
+
+            foreach ($passengers as $idx => $passenger) {
+                $oldSeatNumber = $passenger->seat?->seat_number;
+                $mappedSeat = ($oldSeatNumber && $newSeatsByNumber->has($oldSeatNumber))
+                    ? $newSeatsByNumber->get($oldSeatNumber)
+                    : ($newSeatsList->get($idx) ?? $newSeatsList->first());
+
+                if ($mappedSeat) {
+                    $passenger->update(['seat_id' => $mappedSeat->id]);
+                }
+            }
+        }
+
+        $schedule->recalculateAvailableSeats();
+
+        return redirect()->route('dashboard.admin.rute.jadwal')->with('success', 'Data jadwal keberangkatan berhasil diperbarui.');
+    }
+
+    /**
      * Mengubah status operasional jadwal keberangkatan.
      */
     public function updateScheduleStatus(Request $request, Schedule $schedule)
     {
         $validated = $request->validate([
-            'status' => ['required', 'in:Scheduled,Active,Completed,Cancelled'],
+            'status' => ['required', 'in:Scheduled,Active,Completed,Cancelled,scheduled,active,completed,cancelled'],
         ]);
 
-        $schedule->status = $validated['status'];
+        $schedule->status = ucfirst(strtolower($validated['status']));
         $schedule->save();
 
-        if ($schedule->status === 'Cancelled') {
+        if (strtolower($schedule->status) === 'cancelled') {
             $activeBookings = $schedule->bookings()
                 ->whereNotIn('status', ['Cancelled', 'cancelled'])
                 ->get();
 
             foreach ($activeBookings as $b) {
-                $isPaid = in_array(strtolower($b->status), ['paid', 'confirmed', 'success', 'lunas', 'checked_in']);
+                $isPaid = in_array(strtolower($b->status), ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'refund_pending']);
                 $b->update(['status' => 'cancelled']);
                 if ($b->ticket) {
                     $b->ticket->update(['status' => 'cancelled']);
                 }
+                if ($b->payment) {
+                    $b->payment->update(['status' => $isPaid ? 'Refunded' : 'Failed']);
+                }
 
-                if ($isPaid && ! $b->refund()->exists()) {
+                if ($isPaid) {
+                    $existingRefund = $b->refund()->first();
                     $amount = (float) $b->total_price;
-                    Refund::create([
-                        'booking_id' => $b->id,
-                        'user_id' => $b->user_id,
-                        'original_amount' => $amount,
-                        'cancellation_fee' => 0.00,
-                        'refund_percentage' => 100.00,
-                        'amount' => $amount,
-                        'reason' => 'Pembatalan jadwal keberangkatan armada oleh pihak travel.',
-                        'bank_name' => $b->payment?->bank_name ?? 'Transfer Bank',
-                        'account_number' => $b->payment?->account_number ?? '-',
-                        'account_holder' => $b->contact_name ?? 'Penumpang',
-                        'status' => 'Disetujui',
-                        'processed_at' => now(),
-                    ]);
+                    Refund::updateOrCreate(
+                        ['booking_id' => $b->id],
+                        [
+                            'user_id' => $b->user_id,
+                            'original_amount' => $amount,
+                            'cancellation_fee' => 0.00,
+                            'refund_percentage' => 100.00,
+                            'amount' => $amount,
+                            'reason' => 'Pembatalan jadwal keberangkatan armada oleh pihak travel.',
+                            'bank_name' => $existingRefund?->bank_name ?: ($b->payment?->bank_name ?? 'Transfer Bank'),
+                            'account_number' => $existingRefund?->account_number ?: ($b->payment?->account_number ?? '-'),
+                            'account_holder' => $existingRefund?->account_holder ?: ($b->contact_name ?? $b->customerName()),
+                            'status' => 'Disetujui',
+                            'processed_at' => now(),
+                            'processed_by' => Auth::id(),
+                        ]
+                    );
                 }
 
                 if ($b->user) {
@@ -3173,13 +3643,14 @@ class AdminDashboardController extends Controller
             'fee_percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'cancellation_fee' => ['nullable', 'numeric', 'min:0'],
             'bank_name' => ['required', 'string', 'max:50'],
-            'account_number' => ['required', 'string', 'max:50'],
+            'account_number' => ['required', 'string', 'max:50', 'regex:/^[0-9]+$/'],
             'account_holder' => ['required', 'string', 'max:100'],
         ], [
             'booking_id.required' => 'Pemesanan yang ingin dibatalkan wajib dipilih.',
             'reason.required' => 'Alasan pembatalan tiket wajib diisi.',
             'bank_name.required' => 'Nama bank tujuan transfer balik wajib diisi.',
             'account_number.required' => 'Nomor rekening wajib diisi.',
+            'account_number.regex' => 'Nomor rekening hanya boleh berisi angka.',
             'account_holder.required' => 'Nama pemilik rekening wajib diisi.',
         ]);
 
@@ -3187,7 +3658,7 @@ class AdminDashboardController extends Controller
 
         // Cek jika sudah memiliki pengajuan refund aktif
         $existing = Refund::where('booking_id', $booking->id)
-            ->whereIn('status', ['Menunggu', 'menunggu', 'Pending', 'pending', 'Disetujui', 'disetujui', 'Approved', 'approved'])
+            ->whereIn('status', ['Diajukan', 'diajukan', 'Menunggu', 'menunggu', 'Pending', 'pending', 'Disetujui', 'disetujui', 'Approved', 'approved'])
             ->exists();
 
         if ($existing) {
@@ -3319,8 +3790,8 @@ class AdminDashboardController extends Controller
      */
     public function rejectRefund(Request $request, Refund $refund)
     {
-        if (in_array(strtolower($refund->status), ['disetujui', 'approved'])) {
-            return redirect()->back()->with('error', 'Permohonan refund yang sudah disetujui tidak dapat ditolak.');
+        if (in_array(strtolower($refund->status), ['disetujui', 'approved', 'ditolak', 'rejected'])) {
+            return redirect()->back()->with('error', 'Permohonan refund yang sudah diproses tidak dapat ditolak ulang.');
         }
 
         $validated = $request->validate([
@@ -3338,10 +3809,7 @@ class AdminDashboardController extends Controller
 
         $booking = $refund->booking;
         if ($booking) {
-            $restoredStatus = in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas'])
-                ? $booking->status
-                : 'Paid';
-            $booking->update(['status' => $restoredStatus]);
+            $booking->update(['status' => 'Paid']);
             if ($booking->ticket) {
                 $booking->ticket->update(['status' => 'Valid']);
             }
@@ -4133,5 +4601,250 @@ class AdminDashboardController extends Controller
 
         return redirect()->route('dashboard.admin.pengaturan.index', ['tab' => 'keamanan'])
             ->with('success', 'Kata sandi berhasil diperbarui.');
+    }
+
+    /**
+     * Daftar Eskalasi dari Customer Service:
+     * - Pesan Eskalasi Masuk (tampilan pesan/inbox untuk yang belum selesai)
+     * - Riwayat Eskalasi Selesai (tampilan tabel data ringkas)
+     */
+    public function eskalasiIndex(Request $request): View
+    {
+        $search = trim((string) $request->query('q', ''));
+        $selectedId = $request->integer('ticket');
+
+        $baseQuery = CustomerComplaint::query()
+            ->where('is_escalated', true)
+            ->with([
+                'booking.schedule.route.origin',
+                'booking.schedule.route.destination',
+                'booking.schedule.vehicle',
+                'reporter',
+                'escalatedBy',
+            ]);
+
+        if ($search !== '') {
+            $like = '%'.$search.'%';
+            $baseQuery->where(function ($q) use ($like) {
+                $q->where('ticket_code', 'like', $like)
+                    ->orWhere('booking_code', 'like', $like)
+                    ->orWhere('customer_name', 'like', $like)
+                    ->orWhere('escalation_reason', 'like', $like)
+                    ->orWhere('description', 'like', $like);
+            });
+        }
+
+        $openEscalations = (clone $baseQuery)
+            ->where('status', '!=', 'selesai')
+            ->latest('escalated_at')
+            ->latest('id')
+            ->get();
+
+        $activeEscalation = null;
+        if ($selectedId > 0) {
+            $activeEscalation = $openEscalations->firstWhere('id', $selectedId);
+        }
+        if (! $activeEscalation && $openEscalations->isNotEmpty()) {
+            $activeEscalation = $openEscalations->first();
+        }
+
+        $resolvedEscalations = (clone $baseQuery)
+            ->where('status', 'selesai')
+            ->latest('resolved_at')
+            ->latest('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        $stats = [
+            'total' => CustomerComplaint::where('is_escalated', true)->count(),
+            'open' => CustomerComplaint::where('is_escalated', true)->where('status', '!=', 'selesai')->count(),
+            'resolved' => CustomerComplaint::where('is_escalated', true)->where('status', 'selesai')->count(),
+        ];
+
+        return view('dashboard.admin.eskalasi.index', [
+            'openEscalations' => $openEscalations,
+            'activeEscalation' => $activeEscalation,
+            'resolvedEscalations' => $resolvedEscalations,
+            'stats' => $stats,
+            'search' => $search,
+        ]);
+    }
+
+    /**
+     * Admin memperbarui status & catatan penyelesaian tiket eskalasi dari CS.
+     */
+    public function eskalasiUpdate(Request $request, CustomerComplaint $complaint): RedirectResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'string', Rule::in(['sedang_dicek', 'selesai'])],
+            'follow_up_notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $wasResolved = $complaint->status === 'selesai';
+        $notes = isset($validated['follow_up_notes']) && trim((string) $validated['follow_up_notes']) !== ''
+            ? trim((string) $validated['follow_up_notes'])
+            : $complaint->follow_up_notes;
+
+        $complaint->update([
+            'status' => $validated['status'],
+            'follow_up_notes' => $notes,
+            'resolved_at' => $validated['status'] === 'selesai' ? ($complaint->resolved_at ?? now()) : null,
+        ]);
+
+        if ($validated['status'] === 'selesai' && ! $wasResolved) {
+            $this->finalizeEscalatedConversationAndNotifyUser($complaint);
+        }
+
+        return redirect()
+            ->route('dashboard.admin.eskalasi.index', array_filter([
+                'q' => $request->input('redirect_q'),
+            ]))
+            ->with('success', "Tiket eskalasi {$complaint->ticket_code} diperbarui menjadi \"{$complaint->statusLabel()}\".");
+    }
+
+    /**
+     * Tutup otomatis percakapan Live Chat terkait, kirim pesan penutup dari CS,
+     * dan kirim notifikasi ke akun user bahwa kendala telah diatasi.
+     */
+    private function finalizeEscalatedConversationAndNotifyUser(CustomerComplaint $complaint): void
+    {
+        $complaint->loadMissing(['booking.user']);
+
+        // 1. Cari percakapan Live Chat terkait tiket eskalasi ini
+        $conversation = null;
+
+        if (preg_match('/\b(CHT-\d{8}-[A-Z0-9]+)\b/', (string) $complaint->description, $matches)) {
+            $conversation = CsConversation::where('conversation_code', $matches[1])->first();
+        }
+
+        if (! $conversation) {
+            $escalationMsg = CsMessage::query()
+                ->where('message_type', 'escalation')
+                ->where(function ($q) use ($complaint) {
+                    $q->where('meta->complaint_id', $complaint->id)
+                        ->orWhere('meta->ticket_code', $complaint->ticket_code)
+                        ->orWhere('body', 'like', '%'.$complaint->ticket_code.'%');
+                })
+                ->latest('id')
+                ->first();
+
+            $conversation = $escalationMsg?->conversation;
+        }
+
+        if (! $conversation && $complaint->booking_id) {
+            $conversation = CsConversation::query()
+                ->where('booking_id', $complaint->booking_id)
+                ->latest('id')
+                ->first();
+        }
+
+        $targetUser = $conversation?->user ?? $complaint->booking?->user;
+        if (! $targetUser && $complaint->customer_phone) {
+            $targetUser = User::where('role', 'user')->where('phone', $complaint->customer_phone)->first();
+        }
+
+        $customerName = $complaint->customer_name ?: ($targetUser?->name ?? 'Pelanggan');
+        $notesText = ! empty($complaint->follow_up_notes)
+            ? "\nCatatan penyelesaian: {$complaint->follow_up_notes}"
+            : '';
+
+        $closingBody = "Halo {$customerName}, kendala Anda ({$complaint->ticket_code}) telah selesai diatasi oleh tim Admin TravelKu.{$notesText}\n\nPercakapan ini telah ditutup otomatis karena kendala sudah selesai. Terima kasih telah menggunakan layanan TravelKu.";
+
+        // 2. Kirim pesan penutup CS ke user & kunci percakapan sebagai selesai
+        if ($conversation) {
+            $now = now();
+
+            CsMessage::create([
+                'conversation_id' => $conversation->id,
+                'sender_id' => $conversation->assigned_to ?: auth()->id(),
+                'sender_type' => 'agent',
+                'message_type' => 'text',
+                'body' => $closingBody,
+                'meta' => [
+                    'auto_closed_by_admin' => true,
+                    'complaint_id' => $complaint->id,
+                    'ticket_code' => $complaint->ticket_code,
+                ],
+            ]);
+
+            $conversation->update([
+                'status' => 'resolved',
+                'resolved_at' => $now,
+                'last_agent_reply_at' => $now,
+                'last_message_at' => $now,
+            ]);
+        }
+
+        // 3. Kirim notifikasi ke akun user bahwa kendala sudah diatasi
+        if ($targetUser) {
+            $deepLink = $conversation
+                ? route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
+                : route('dashboard.user.bantuan-cs');
+
+            $targetUser->notify(new DriverOperationalNotification(
+                title: "Kendala Anda Telah Diatasi ({$complaint->ticket_code})",
+                message: 'Kendala yang Anda laporkan telah selesai ditangani oleh tim TravelKu.'
+                    .(! empty($complaint->follow_up_notes) ? " Catatan: {$complaint->follow_up_notes}" : ''),
+                statusType: 'complaint_resolved',
+                deepLinkUrl: $deepLink,
+                actionLabel: 'Lihat Riwayat Chat CS',
+                meta: [
+                    'complaint_id' => $complaint->id,
+                    'ticket_code' => $complaint->ticket_code,
+                    'conversation_id' => $conversation?->id,
+                ],
+            ));
+        }
+    }
+
+    /**
+     * Polling notifikasi real-time untuk Admin Utama (termasuk eskalasi dari CS).
+     */
+    public function pollNotifications(): JsonResponse
+    {
+        /** @var User $admin */
+        $admin = Auth::user();
+
+        $notifications = $admin->notifications()
+            ->latest()
+            ->take(10)
+            ->get()
+            ->map(fn ($n) => [
+                'id' => $n->id,
+                'title' => (string) ($n->data['title'] ?? 'Notifikasi Baru'),
+                'message' => (string) ($n->data['message'] ?? ''),
+                'url' => (string) ($n->data['deep_link_url'] ?? route('dashboard.admin.eskalasi.index')),
+                'action_label' => (string) ($n->data['action_label'] ?? 'Lihat'),
+                'status_type' => (string) ($n->data['status_type'] ?? 'info'),
+                'read' => $n->read_at !== null,
+                'time_ago' => $n->created_at?->diffForHumans() ?? 'Baru saja',
+            ])
+            ->values();
+
+        return response()->json([
+            'unread_count' => $admin->unreadNotifications()->count(),
+            'notifications' => $notifications,
+        ]);
+    }
+
+    /**
+     * Tandai satu atau seluruh notifikasi Admin Utama sebagai sudah dibaca.
+     */
+    public function markNotificationsRead(Request $request): JsonResponse
+    {
+        /** @var User $admin */
+        $admin = Auth::user();
+
+        $id = $request->input('id');
+        if ($id) {
+            $admin->unreadNotifications()->where('id', $id)->update(['read_at' => now()]);
+        } else {
+            $admin->unreadNotifications->markAsRead();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'unread_count' => $admin->unreadNotifications()->count(),
+        ]);
     }
 }

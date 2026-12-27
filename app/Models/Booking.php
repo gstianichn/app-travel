@@ -79,13 +79,26 @@ class Booking extends Model
         return $this->hasOne(TripReview::class);
     }
 
+    public function complaints(): HasMany
+    {
+        return $this->hasMany(CustomerComplaint::class);
+    }
+
+    /**
+     * Cek apakah pemesanan berasal dari kasir / loket / offline.
+     */
+    public function isOffline(): bool
+    {
+        return in_array(strtolower((string) $this->source), ['offline', 'walk_in', 'loket', 'whatsapp', 'wa', 'phone'], true);
+    }
+
     /**
      * Label ramah tampilan untuk asal / saluran pemesanan.
      */
     public function sourceLabel(): string
     {
         return match ($this->source) {
-            'walk_in', 'loket' => 'Loket / Walk-in',
+            'offline', 'walk_in', 'loket' => 'Loket / Offline',
             'whatsapp', 'wa' => 'WhatsApp CS',
             'phone' => 'Telepon',
             default => 'Website Online',
@@ -98,7 +111,7 @@ class Booking extends Model
     public function sourceBadgeClass(): string
     {
         return match ($this->source) {
-            'walk_in', 'loket' => 'badge-source-walkin',
+            'offline', 'walk_in', 'loket' => 'badge-source-walkin',
             'whatsapp', 'wa' => 'badge-source-wa',
             'phone' => 'badge-source-phone',
             default => 'badge-source-online',
@@ -113,7 +126,9 @@ class Booking extends Model
         $status = strtolower($this->status ?? 'pending');
 
         return match ($status) {
-            'paid', 'confirmed', 'success', 'lunas' => 'Sudah Lunas',
+            'paid', 'confirmed', 'success', 'lunas', 'checked_in' => 'Sudah Lunas',
+            'completed' => 'Selesai',
+            'refund_pending' => 'Menunggu ACC Refund',
             'cancelled', 'batal' => 'Dibatalkan',
             default => 'Dipesan Sementara (Pending)',
         };
@@ -127,7 +142,7 @@ class Booking extends Model
         $status = strtolower($this->status ?? 'pending');
 
         return match ($status) {
-            'paid', 'confirmed', 'success', 'lunas' => 'badge-status-paid',
+            'paid', 'confirmed', 'success', 'lunas', 'checked_in', 'completed' => 'badge-status-paid',
             'cancelled', 'batal' => 'badge-status-cancelled',
             default => 'badge-status-pending',
         };
@@ -185,7 +200,7 @@ class Booking extends Model
      */
     public function isPaid(): bool
     {
-        return in_array(strtolower($this->status ?? ''), ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'completed'], true);
+        return in_array(strtolower($this->status ?? ''), ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'completed', 'refund_pending'], true);
     }
 
     /**

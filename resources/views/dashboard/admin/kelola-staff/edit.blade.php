@@ -525,10 +525,14 @@
                                 Nomor Kontak / WhatsApp <span class="required">*</span>
                             </label>
                             <input
-                                type="text"
+                                type="tel"
                                 id="phone"
                                 name="phone"
                                 class="form-input @error('phone') is-invalid @enderror"
+                                inputmode="numeric"
+                                pattern="[0-9]*"
+                                oninput="this.value = this.value.replace(/[^0-9]/g, '')"
+                                maxlength="20"
                                 placeholder="Contoh: 081234567890"
                                 value="{{ old('phone', $staff->phone) }}"
                                 required
@@ -592,9 +596,12 @@
                                 id="access_code"
                                 name="access_code"
                                 class="form-input @error('access_code') is-invalid @enderror"
-                                placeholder="Contoh: STF-BDO-001"
-                                value="{{ old('access_code', $staff->access_code) }}"
+                                placeholder="Kosongkan jika tidak diubah"
+                                value="{{ old('access_code') }}"
                             >
+                            <span class="form-help">
+                                Isi hanya jika ingin mengganti kode akses. Kosongkan untuk mempertahankan kode yang sekarang.
+                            </span>
                             @error('access_code')
                                 <span class="field-error">{{ $message }}</span>
                             @enderror

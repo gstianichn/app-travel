@@ -1,4 +1,4 @@
-﻿@extends('layouts.admin')
+@extends('layouts.admin')
 
 @section('title', 'Kelola Driver')
 
@@ -1042,7 +1042,8 @@
 
                                 {{-- AKSI --}}
                                 <td>
-                                    <div class="action-group"                                        {{-- DETAIL & RIWAYAT PENUGASAN --}}
+                                    <div class="action-group">
+                                    {{-- DETAIL & RIWAYAT PENUGASAN --}}
                                         <a
                                             href="{{ route('dashboard.admin.kelola-driver.show', $driver->id) }}"
                                             class="action-btn view"
@@ -1109,7 +1110,7 @@
                                             action="{{ route('dashboard.admin.kelola-driver.destroy', $driver->id) }}"
                                             method="POST"
                                             style="display: inline;"
-                                            onsubmit="return confirm('Hapus permanen data pengemudi {{ $driver->user?->name }}? Seluruh riwayat akan dihapus.');"
+                                            onsubmit="return confirm(@js('Hapus permanen data pengemudi '.($driver->user?->name ?? '').'? Seluruh riwayat akan dihapus.'));"
                                         >
                                             @csrf
                                             @method('DELETE')

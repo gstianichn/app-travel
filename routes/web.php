@@ -8,6 +8,7 @@ use App\Http\Controllers\DriverDashboardController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\UserDashboardController;
+use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -22,7 +23,7 @@ Route::get('/', [HomeController::class, 'index'])
 Route::get('/search', [SearchController::class, 'index'])
     ->name('search');
 
-Route::get('/reset-password/{token}', [ResetPasswordController::class, 'create'])
+Route::get('/reset-password/{token?}', [ResetPasswordController::class, 'create'])
     ->middleware('guest')
     ->name('password.reset');
 
@@ -418,6 +419,11 @@ Route::middleware(['auth', 'role:admin_utama,admin'])
             'storeSchedule',
         ])->name('dashboard.admin.rute.jadwal.store');
 
+        Route::put('/rute/jadwal/{schedule}', [
+            AdminDashboardController::class,
+            'updateSchedule',
+        ])->name('dashboard.admin.rute.jadwal.update');
+
         Route::post('/rute/jadwal/batch-generate', [
             AdminDashboardController::class,
             'batchGenerateSchedules',
@@ -462,6 +468,31 @@ Route::middleware(['auth', 'role:admin_utama,admin'])
             AdminDashboardController::class,
             'rejectRefund',
         ])->name('dashboard.admin.refund.reject');
+
+        /*
+        |--------------------------------------------------------------------------
+        | Eskalasi Customer Service
+        |--------------------------------------------------------------------------
+        */
+        Route::get('/eskalasi', [
+            AdminDashboardController::class,
+            'eskalasiIndex',
+        ])->name('dashboard.admin.eskalasi.index');
+
+        Route::patch('/eskalasi/{complaint}', [
+            AdminDashboardController::class,
+            'eskalasiUpdate',
+        ])->name('dashboard.admin.eskalasi.update');
+
+        Route::get('/notifications/poll', [
+            AdminDashboardController::class,
+            'pollNotifications',
+        ])->name('dashboard.admin.notifications.poll');
+
+        Route::post('/notifications/read', [
+            AdminDashboardController::class,
+            'markNotificationsRead',
+        ])->name('dashboard.admin.notifications.read');
 
         /*
         |--------------------------------------------------------------------------
@@ -554,6 +585,11 @@ Route::middleware(['auth', 'role:staff'])
             'informasiPerjalanan',
         ])->name('dashboard.admin-biasa.perjalanan');
 
+        Route::get('/admin/informasi-perjalanan/jadwal/{schedule}/manifes', [
+            AdminBiasaDashboardController::class,
+            'scheduleManifest',
+        ])->name('dashboard.admin-biasa.perjalanan.manifest');
+
         Route::get('/admin/validasi-tiket', [
             AdminBiasaDashboardController::class,
             'validasiTiket',
@@ -569,6 +605,71 @@ Route::middleware(['auth', 'role:staff'])
             'ajaxUpdatePassengerBoardingStatus',
         ])->name('dashboard.admin-biasa.validasi-tiket.update-status');
 
+        Route::get('/admin/validasi-tiket/boarded-passengers', [
+            AdminBiasaDashboardController::class,
+            'ajaxBoardedPassengers',
+        ])->name('dashboard.admin-biasa.validasi-tiket.boarded');
+
+        Route::get('/admin/pemesanan-loket', [
+            AdminBiasaDashboardController::class,
+            'offlineBooking',
+        ])->name('dashboard.admin-biasa.offline-booking');
+
+        Route::get('/admin/pemesanan-loket/jadwal/{schedule}/kursi', [
+            AdminBiasaDashboardController::class,
+            'offlineBookingSeats',
+        ])->name('dashboard.admin-biasa.offline-booking.seats');
+
+        Route::post('/admin/pemesanan-loket', [
+            AdminBiasaDashboardController::class,
+            'storeOfflineBooking',
+        ])->name('dashboard.admin-biasa.offline-booking.store');
+
+        Route::post('/admin/booking/{booking}/pelunasan', [
+            AdminBiasaDashboardController::class,
+            'settlePayment',
+        ])->name('dashboard.admin-biasa.booking.settle');
+
+        Route::get('/admin/booking/{booking}/detail', [
+            AdminBiasaDashboardController::class,
+            'bookingDetail',
+        ])->name('dashboard.admin-biasa.booking.detail');
+
+        Route::post('/admin/booking/{booking}/batal', [
+            AdminBiasaDashboardController::class,
+            'cancelBooking',
+        ])->name('dashboard.admin-biasa.booking.cancel');
+
+        Route::get('/admin/booking/{booking}/reschedule-data', [
+            AdminBiasaDashboardController::class,
+            'rescheduleData',
+        ])->name('dashboard.admin-biasa.booking.reschedule-data');
+
+        Route::post('/admin/booking/{booking}/reschedule', [
+            AdminBiasaDashboardController::class,
+            'updateReschedule',
+        ])->name('dashboard.admin-biasa.booking.reschedule');
+
+        Route::get('/admin/booking/{booking}/cetak-tiket', [
+            AdminBiasaDashboardController::class,
+            'printTicket',
+        ])->name('dashboard.admin-biasa.booking.print-ticket');
+
+        Route::get('/admin/profil', [
+            AdminBiasaDashboardController::class,
+            'profil',
+        ])->name('dashboard.admin-biasa.profil');
+
+        Route::post('/admin/profil', [
+            AdminBiasaDashboardController::class,
+            'updateProfil',
+        ])->name('dashboard.admin-biasa.profil.update');
+
+        Route::post('/admin/profil/password', [
+            AdminBiasaDashboardController::class,
+            'updatePassword',
+        ])->name('dashboard.admin-biasa.profil.password');
+
     });
 
 /*
@@ -580,11 +681,28 @@ Route::middleware(['auth', 'role:staff'])
 Route::middleware(['auth', 'role:driver'])
     ->group(function () {
 
-        // 1. Dashboard Utama
+        // 1. Dashboard Utama (Beranda)
         Route::get('/driver/dashboard', [
             DriverDashboardController::class,
             'index',
         ])->name('dashboard.driver.index');
+
+        // 2. Perjalanan Saya (Kelola Perjalanan Aktif)
+        Route::get('/driver/perjalanan-saya', [
+            DriverDashboardController::class,
+            'perjalananSaya',
+        ])->name('dashboard.driver.perjalanan');
+
+        // 3. Notifikasi Driver
+        Route::get('/driver/notifikasi', [
+            DriverDashboardController::class,
+            'notifikasi',
+        ])->name('dashboard.driver.notifikasi');
+
+        Route::post('/driver/notifikasi/baca-semua', [
+            DriverDashboardController::class,
+            'markAllNotificationsRead',
+        ])->name('dashboard.driver.notifikasi.read-all');
 
         // 2. Melihat Jadwal Perjalanan
         Route::get('/driver/jadwal', [
@@ -691,10 +809,40 @@ Route::middleware(['auth', 'role:driver'])
             'reportIncident',
         ])->name('dashboard.driver.schedule.incident');
 
+        Route::post('/driver/schedule/{schedule}/segera-berangkat', [
+            DriverDashboardController::class,
+            'confirmDeparting',
+        ])->name('dashboard.driver.schedule.departing');
+
+        Route::post('/driver/schedule/{schedule}/batalkan', [
+            DriverDashboardController::class,
+            'cancelTrip',
+        ])->name('dashboard.driver.schedule.cancel');
+
+        Route::post('/driver/kendala-darurat', [
+            DriverDashboardController::class,
+            'storeEmergencyIncident',
+        ])->name('dashboard.driver.incident.instant');
+
         Route::post('/driver/schedule/{schedule}/sos', [
             DriverDashboardController::class,
             'triggerSos',
         ])->name('dashboard.driver.schedule.sos');
+
+        Route::get('/driver/profil', [
+            DriverDashboardController::class,
+            'profil',
+        ])->name('dashboard.driver.profil');
+
+        Route::post('/driver/profil', [
+            DriverDashboardController::class,
+            'updateProfil',
+        ])->name('dashboard.driver.profil.update');
+
+        Route::post('/driver/profil/password', [
+            DriverDashboardController::class,
+            'updatePassword',
+        ])->name('dashboard.driver.profil.password');
 
     });
 
@@ -712,10 +860,90 @@ Route::middleware(['auth', 'role:cs,customer_service'])
             'index',
         ])->name('dashboard.customer-service.index');
 
+        Route::get('/customer-service/cek-tiket', [
+            CustomerServiceDashboardController::class,
+            'cekTiket',
+        ])->name('dashboard.customer-service.cek-tiket');
+
+        Route::get('/customer-service/laporan-kendala', [
+            CustomerServiceDashboardController::class,
+            'laporanKendala',
+        ])->name('dashboard.customer-service.laporan-kendala');
+
+        Route::get('/customer-service/pantauan-armada', [
+            CustomerServiceDashboardController::class,
+            'pantauanArmada',
+        ])->name('dashboard.customer-service.pantauan-armada');
+
+        Route::get('/customer-service/profil', [
+            CustomerServiceDashboardController::class,
+            'profil',
+        ])->name('dashboard.customer-service.profil');
+
+        Route::post('/customer-service/profil', [
+            CustomerServiceDashboardController::class,
+            'updateProfil',
+        ])->name('dashboard.customer-service.profil.update');
+
+        Route::post('/customer-service/profil/password', [
+            CustomerServiceDashboardController::class,
+            'updatePassword',
+        ])->name('dashboard.customer-service.profil.password');
+
+        Route::post('/customer-service/complaints', [
+            CustomerServiceDashboardController::class,
+            'storeComplaint',
+        ])->name('dashboard.customer-service.complaints.store');
+
+        Route::patch('/customer-service/complaints/{complaint}', [
+            CustomerServiceDashboardController::class,
+            'updateComplaint',
+        ])->name('dashboard.customer-service.complaints.update');
+
+        Route::post('/customer-service/complaints/{complaint}/escalate', [
+            CustomerServiceDashboardController::class,
+            'escalateComplaint',
+        ])->name('dashboard.customer-service.complaints.escalate');
+
         Route::get('/customer-service/live-chat', [
             CustomerServiceDashboardController::class,
             'liveChat',
         ])->name('dashboard.customer-service.live-chat');
+
+        Route::post('/customer-service/live-chat', [
+            CustomerServiceDashboardController::class,
+            'storeConversation',
+        ])->name('dashboard.customer-service.live-chat.store');
+
+        Route::post('/customer-service/live-chat/{conversation}/reply', [
+            CustomerServiceDashboardController::class,
+            'replyConversation',
+        ])->name('dashboard.customer-service.live-chat.reply');
+
+        Route::post('/customer-service/live-chat/{conversation}/send-eticket', [
+            CustomerServiceDashboardController::class,
+            'sendEticket',
+        ])->name('dashboard.customer-service.live-chat.send-eticket');
+
+        Route::patch('/customer-service/live-chat/{conversation}/status', [
+            CustomerServiceDashboardController::class,
+            'updateConversationStatus',
+        ])->name('dashboard.customer-service.live-chat.status');
+
+        Route::post('/customer-service/live-chat/{conversation}/escalate', [
+            CustomerServiceDashboardController::class,
+            'escalateConversation',
+        ])->name('dashboard.customer-service.live-chat.escalate');
+
+        Route::get('/customer-service/notifications/poll', [
+            CustomerServiceDashboardController::class,
+            'pollNotifications',
+        ])->name('dashboard.customer-service.notifications.poll');
+
+        Route::post('/customer-service/notifications/read', [
+            CustomerServiceDashboardController::class,
+            'markNotificationsRead',
+        ])->name('dashboard.customer-service.notifications.read');
 
         Route::get('/customer-service/booking-context', [
             CustomerServiceDashboardController::class,
@@ -798,6 +1026,22 @@ Route::middleware(['auth', 'role:user'])
             'updateProfile',
         ])->name('dashboard.user.profil.update');
 
+        Route::put('/user/profil/update', [
+            UserDashboardController::class,
+            'updateProfile',
+        ])->name('user.profil.update');
+
+        Route::get('/user/profil', [
+            UserDashboardController::class,
+            'akun',
+        ])->name('dashboard.user.profil');
+
+        Route::get('/user/petugas/{user}', function (User $user) {
+            abort_if($user->role !== 'user', 404);
+
+            return redirect()->route('dashboard.user.user-akun');
+        })->name('detail.petugas');
+
         Route::post('/user/profil/password', [
             UserDashboardController::class,
             'updatePassword',
@@ -812,6 +1056,11 @@ Route::middleware(['auth', 'role:user'])
             UserDashboardController::class,
             'tiket',
         ])->name('dashboard.user.user-tiket');
+
+        Route::get('/user/history', [
+            UserDashboardController::class,
+            'tiket',
+        ])->name('user.history');
 
         Route::get('/notifikasi/dashboard', [
             UserDashboardController::class,
@@ -858,6 +1107,22 @@ Route::middleware(['auth', 'role:user'])
             UserDashboardController::class,
             'submitReview',
         ])->name('dashboard.user.tiket.review');
+
+        // Layanan Bantuan & Live Chat Customer Service
+        Route::get('/user/bantuan-cs', [
+            UserDashboardController::class,
+            'bantuanCs',
+        ])->name('dashboard.user.bantuan-cs');
+
+        Route::post('/user/bantuan-cs', [
+            UserDashboardController::class,
+            'storeCsConversation',
+        ])->name('dashboard.user.bantuan-cs.store');
+
+        Route::post('/user/bantuan-cs/{conversation}/reply', [
+            UserDashboardController::class,
+            'replyCsConversation',
+        ])->name('dashboard.user.bantuan-cs.reply');
 
     });
 

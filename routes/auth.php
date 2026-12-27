@@ -58,6 +58,16 @@ Route::middleware('guest')->group(function () {
         'redirect',
     ])->name('auth.google.redirect');
 
+    Route::get('/auth/google/choose', [
+        GoogleLoginController::class,
+        'showChooser',
+    ])->name('auth.google.choose');
+
+    Route::post('/auth/google/verify', [
+        GoogleLoginController::class,
+        'verifyLocalChooser',
+    ])->name('auth.google.verify');
+
     Route::get('/auth/google/callback', [
         GoogleLoginController::class,
         'callback',
@@ -79,23 +89,46 @@ Route::middleware('guest')->group(function () {
         'store',
     ])->name('register.store');
 
+    Route::post('/user/register', [
+        RegisterController::class,
+        'store',
+    ])->name('user.register');
+
     /*
     |--------------------------------------------------------------------------
-    | Forgot Password
+    | Forgot & Reset Password (OTP Flow)
     |--------------------------------------------------------------------------
     */
 
-    // Menampilkan halaman Forgot Password
+    // Menampilkan halaman Forgot Password (Input Email)
     Route::get('/forgot-password', [
         ForgotPasswordController::class,
         'create',
     ])->name('password.request');
 
-    // Memproses permintaan Forgot Password
+    // Endpoint Request OTP
     Route::post('/forgot-password', [
         ForgotPasswordController::class,
         'store',
     ])->name('password.email');
+
+    // Halaman Verifikasi OTP
+    Route::get('/forgot-password/verify', [
+        ForgotPasswordController::class,
+        'showVerifyOtp',
+    ])->name('password.otp.verify');
+
+    // Endpoint Validasi OTP
+    Route::post('/forgot-password/verify', [
+        ForgotPasswordController::class,
+        'verifyOtp',
+    ])->name('password.otp.check');
+
+    // Kirim Ulang OTP
+    Route::post('/forgot-password/resend-otp', [
+        ForgotPasswordController::class,
+        'resendOtp',
+    ])->name('password.otp.resend');
 
 });
 

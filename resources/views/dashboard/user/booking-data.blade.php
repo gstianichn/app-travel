@@ -21,7 +21,7 @@
             'shopeepay' => ['ShopeePay', 'Dibuka di aplikasi Shopee'],
         ],
     ];
-    $selectedChannel = old('payment_channel', 'bca');
+    $selectedChannel = old('payment_channel');
     $inputClass = 'w-full min-h-12 rounded-lg border-[1.5px] border-[#7D7969] bg-white px-4 text-slate-900 focus:border-brand-500';
 @endphp
 
@@ -55,7 +55,7 @@
         </p>
     </div>
 
-    <form action="{{ route('dashboard.user.booking.save-passenger', $booking) }}" method="POST" id="form-booking-data" class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-8 items-start">
+    <form action="{{ route('dashboard.user.booking.save-passenger', $booking) }}" method="POST" id="form-booking-data" @input="validateCompleteness()" @change="validateCompleteness()" @submit="submitBookingData($event)" novalidate class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-8 items-start">
         @csrf
 
         <div class="space-y-10">
@@ -105,8 +105,9 @@
                         @enderror
                     </div>
                     <div class="space-y-1.5">
-                        <label for="booker_phone" class="block font-semibold text-slate-800">Nomor HP (WhatsApp)</label>
-                        <input type="tel" id="booker_phone" name="booker_phone" required maxlength="25" autocomplete="tel" inputmode="tel"
+                        <label for="booker_phone" class="block font-semibold text-slate-800">Nomor HP (WhatsApp) <span class="text-xs font-normal text-slate-500">(diawali 08, 11–13 digit)</span></label>
+                        <input type="tel" id="booker_phone" name="booker_phone" required minlength="11" maxlength="13" autocomplete="tel" inputmode="numeric" pattern="08[0-9]{9,11}"
+                               oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 13)"
                                value="{{ old('booker_phone', $booking->contact_phone ?? $account?->phone) }}"
                                placeholder="08xxxxxxxxxx"
                                @error('booker_phone') aria-invalid="true" aria-describedby="booker_phone-error" @enderror
@@ -167,8 +168,9 @@
                                            class="{{ $inputClass }}">
                                 </div>
                                 <div class="space-y-1.5">
-                                    <label for="p_phone_{{ $passenger->id }}" class="block font-semibold text-slate-800">Nomor HP <span class="font-normal text-slate-600">(boleh kosong)</span></label>
-                                    <input type="tel" name="passengers[{{ $index }}][phone]" id="p_phone_{{ $passenger->id }}" maxlength="25" inputmode="tel"
+                                    <label for="p_phone_{{ $passenger->id }}" class="block font-semibold text-slate-800">Nomor HP <span class="font-normal text-slate-600">(diawali 08, 11–13 digit, boleh kosong)</span></label>
+                                    <input type="tel" name="passengers[{{ $index }}][phone]" id="p_phone_{{ $passenger->id }}" minlength="11" maxlength="13" inputmode="numeric" pattern="08[0-9]{9,11}"
+                                           oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 13)"
                                            value="{{ old('passengers.'.$index.'.phone', $passenger->phone) }}"
                                            placeholder="08xxxxxxxxxx"
                                            class="{{ $inputClass }}">
@@ -198,8 +200,8 @@
                         <div class="grid sm:grid-cols-2 gap-2">
                             @foreach ($channels as $code => [$label, $hint])
                                 @continue(! isset($paymentChannels[$code]))
-                                <label class="flex items-start gap-3 min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-3 cursor-pointer hover:border-brand-600 has-[:checked]:border-2 has-[:checked]:border-brand-700 has-[:checked]:bg-brand-50">
-                                    <input type="radio" name="payment_channel" value="{{ $code }}" class="mt-1 w-4 h-4 accent-[#0C5A3E]" @checked($selectedChannel === $code)>
+                                <label class="flex items-start gap-3 min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-3 cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:border-brand-700 has-[:checked]:border-2 has-[:checked]:border-brand-700 has-[:checked]:bg-brand-50">
+                                    <input type="radio" name="payment_channel" value="{{ $code }}" required class="mt-1 w-4 h-4 accent-[#0C5A3E]" @checked($selectedChannel === $code) @change="window.TravelFeedback?.playAction(false); validateCompleteness()">
                                     <span class="min-w-0">
                                         <img src="{{ asset('images/payments/'.$code.'.svg') }}" alt="" class="h-6 w-auto max-w-28 object-contain object-left mb-1.5" loading="lazy">
                                         <span class="block font-bold text-slate-900">{{ $label }}</span>
@@ -210,6 +212,10 @@
                         </div>
                     </fieldset>
                 @endforeach
+
+                @error('payment_channel')
+                    <p class="text-sm font-semibold text-rose-800">{{ $message }}</p>
+                @enderror
             </section>
         </div>
 
@@ -242,7 +248,20 @@
                 </div>
             </dl>
 
-            <button type="submit" class="lp-btn lp-btn--primary w-full" :disabled="remainingSeconds <= 0">Lanjut ke pembayaran</button>
+            <button type="submit"
+                    id="btn-lanjut-pembayaran"
+                    class="lp-btn lp-btn--primary w-full inline-flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    :disabled="remainingSeconds <= 0 || isSubmitting || !canSubmit"
+                    :aria-busy="isSubmitting.toString()">
+                <svg x-show="isSubmitting" x-cloak class="w-5 h-5 animate-spin text-current shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <span x-text="isSubmitting ? 'Memproses ke pembayaran...' : 'Lanjut ke pembayaran'">Lanjut ke pembayaran</span>
+            </button>
+            <p x-show="!canSubmit && remainingSeconds > 0" class="text-xs text-slate-600 text-center">
+                Lengkapi data pemesan, nama penumpang, dan pilih metode pembayaran terlebih dahulu.
+            </p>
         </aside>
     </form>
 </div>
@@ -259,9 +278,13 @@ function bookingDataHandler(config) {
         appliedPromoCode: '',
         promoMessage: '',
         promoSuccess: false,
+        isSubmitting: false,
+        canSubmit: false,
         csrfToken: config.csrfToken,
 
         init() {
+            this.$nextTick(() => this.validateCompleteness());
+
             const timer = setInterval(() => {
                 this.remainingSeconds = Math.max(0, this.remainingSeconds - 1);
 
@@ -270,6 +293,35 @@ function bookingDataHandler(config) {
                     window.location.href = @js(auth()->check() ? route('dashboard.user.search', ['expired' => 1]) : route('search', ['expired' => 1]));
                 }
             }, 1000);
+        },
+
+        validateCompleteness() {
+            const form = document.getElementById('form-booking-data');
+            if (!form) {
+                this.canSubmit = false;
+                return;
+            }
+
+            const bookerName = form.querySelector('#booker_name');
+            const bookerPhone = form.querySelector('#booker_phone');
+            const bookerEmail = form.querySelector('#booker_email');
+            const passengerNames = Array.from(form.querySelectorAll('input[name^="passengers["][name$="][name]"]'));
+            const passengerPhones = Array.from(form.querySelectorAll('input[name^="passengers["][name$="][phone]"]'));
+            const selectedPayment = form.querySelector('input[name="payment_channel"]:checked');
+            const phoneRegex = /^08[0-9]{9,11}$/;
+
+            const isBookerValid = Boolean(
+                bookerName && bookerName.value.trim().length > 0 &&
+                bookerPhone && phoneRegex.test(bookerPhone.value.trim()) &&
+                bookerEmail && bookerEmail.value.trim().length > 0 && bookerEmail.checkValidity()
+            );
+
+            const arePassengersValid = passengerNames.length > 0
+                && passengerNames.every((input) => input.value.trim().length > 0)
+                && passengerPhones.every((input) => input.value.trim() === '' || phoneRegex.test(input.value.trim()));
+            const hasPaymentMethod = Boolean(selectedPayment && selectedPayment.value);
+
+            this.canSubmit = isBookerValid && arePassengersValid && hasPaymentMethod;
         },
 
         formatTimer(totalSeconds) {
@@ -293,6 +345,45 @@ function bookingDataHandler(config) {
                 phoneEl.value = phone || '';
                 phoneEl.dispatchEvent(new Event('input', { bubbles: true }));
             }
+            window.TravelFeedback?.playAction(false);
+            window.TravelFeedback?.toast(`Data penumpang "${name}" berhasil diisi.`, 'success', 'Data Terisi');
+            this.validateCompleteness();
+        },
+
+        submitBookingData(event) {
+            this.validateCompleteness();
+            if (this.isSubmitting || !this.canSubmit) {
+                event.preventDefault();
+                if (!this.isSubmitting) {
+                    window.TravelFeedback?.playWarning();
+                    window.TravelFeedback?.toast('Mohon lengkapi data pemesan, nama seluruh penumpang, dan pilih metode pembayaran terlebih dahulu.', 'error', 'Data Belum Lengkap');
+                }
+                return;
+            }
+
+            if (this.remainingSeconds <= 0) {
+                event.preventDefault();
+                window.TravelFeedback?.playWarning();
+                window.TravelFeedback?.toast('Waktu tahan kursi telah habis. Silakan pilih kursi kembali.', 'error', 'Waktu Habis');
+                return;
+            }
+
+            const form = event.target;
+            if (!form.checkValidity()) {
+                event.preventDefault();
+                window.TravelFeedback?.playWarning();
+                window.TravelFeedback?.toast('Mohon lengkapi nama, nomor HP, email pemesan, dan nama seluruh penumpang terlebih dahulu.', 'error', 'Data Belum Lengkap');
+                const firstInvalid = form.querySelector(':invalid');
+                if (firstInvalid) {
+                    firstInvalid.setAttribute('aria-invalid', 'true');
+                    firstInvalid.focus();
+                }
+                return;
+            }
+
+            this.isSubmitting = true;
+            window.TravelFeedback?.playSuccess();
+            window.TravelFeedback?.toast('Data pesanan tervalidasi! Mengalihkan ke halaman pembayaran Midtrans...', 'success', 'Menuju Pembayaran');
         },
 
         resetPromo(message) {
@@ -306,6 +397,8 @@ function bookingDataHandler(config) {
         async applyPromo() {
             if (!this.promoInput.trim()) {
                 this.resetPromo('Tulis kodenya dulu.');
+                window.TravelFeedback?.playWarning();
+                window.TravelFeedback?.toast('Masukkan kode promo terlebih dahulu.', 'error', 'Kode Promo Kosong');
                 return;
             }
 
@@ -327,11 +420,19 @@ function bookingDataHandler(config) {
                     this.appliedPromoCode = data.code;
                     this.discount = data.discount;
                     this.totalPrice = data.new_total;
+                    window.TravelFeedback?.playSuccess();
+                    window.TravelFeedback?.toast(data.message, 'success', 'Promo Berhasil Dipasang');
                 } else {
-                    this.resetPromo(data.message || 'Kode ini tidak bisa dipakai untuk pesanan ini.');
+                    const errMsg = data.message || 'Kode ini tidak bisa dipakai untuk pesanan ini.';
+                    this.resetPromo(errMsg);
+                    window.TravelFeedback?.playWarning();
+                    window.TravelFeedback?.toast(errMsg, 'error', 'Promo Tidak Valid');
                 }
             } catch (error) {
-                this.resetPromo('Kode belum bisa dicek. Periksa koneksi internet lalu coba lagi.');
+                const errMsg = 'Kode belum bisa dicek. Periksa koneksi internet lalu coba lagi.';
+                this.resetPromo(errMsg);
+                window.TravelFeedback?.playWarning();
+                window.TravelFeedback?.toast(errMsg, 'error', 'Gagal Memeriksa Promo');
             }
         },
     };

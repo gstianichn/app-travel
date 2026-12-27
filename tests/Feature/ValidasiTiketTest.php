@@ -64,9 +64,9 @@ test('staff can access validasi tiket page', function () {
         ->get(route('dashboard.admin-biasa.validasi-tiket'))
         ->assertOk()
         ->assertSee('Validasi Tiket')
-        ->assertSee('Boarding Pass')
-        ->assertSee('Pemindai QR')
-        ->assertSee('Daftar Centang Penumpang (Checklist)');
+        ->assertSee('Modul Validasi E-Ticket Penumpang')
+        ->assertSee('Area Pemindai Kamera (Scan QR Code)')
+        ->assertSee('Data Penumpang Sudah Check-in');
 });
 
 test('guest cannot access validasi tiket page', function () {
@@ -623,5 +623,5 @@ test('user simulated scan check-in synchronizes to staff validasi-tiket and mani
     $resStaff->assertSee('Pratama Wicaksana');
     $resStaff->assertSee('TKV-USER-CHECKIN');
     $resStaff->assertSee('Boarded');
-    $resStaff->assertSee('Riwayat Validasi E-Ticket Terkini');
+    $resStaff->assertSee('Data Penumpang Sudah Check-in');
 });

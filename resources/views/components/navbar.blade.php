@@ -2,7 +2,7 @@
     <div class="container navbar-content">
 
         <a href="{{ url('/') }}" class="navbar-brand">
-            <img src="{{ asset('images/logo-travelku.png') }}" alt="TravelKu" style="height: 44px; width: auto; object-fit: contain;">
+            <img src="{{ asset('images/logo-travelku.png') }}" alt="TravelKu" style="height: 66px; width: auto; object-fit: contain; padding: 5px;">
         </a>
 
         <button type="button" class="navbar-toggle" aria-expanded="false" aria-controls="navbar-panel" data-navbar-toggle>
@@ -15,6 +15,7 @@
                 <a href="{{ route('home') }}" class="{{ request()->routeIs('home') ? 'navbar-link-active' : '' }}" data-nav-section="home">Beranda</a>
                 <a href="{{ route('home') }}#rute" data-nav-section="rute">Rute</a>
                 <a href="{{ route('home') }}#cara-pesan" data-nav-section="cara-pesan">Cara pesan</a>
+                <a href="{{ route('home') }}#ulasan" data-nav-section="ulasan">Ulasan</a>
                 <a href="{{ route('home') }}#faq" data-nav-section="faq">Tanya jawab</a>
                 <a href="{{ route('search') }}" class="{{ request()->routeIs('search') ? 'navbar-link-active' : '' }}">Cari Travel</a>
             </div>

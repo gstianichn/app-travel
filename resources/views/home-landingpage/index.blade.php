@@ -90,6 +90,7 @@
         <div class="container lp-routes-head">
             <h2 id="rute-title">Rute yang sudah jalan</h2>
             <p>
+                Rute dengan minimal {{ \App\Models\Route::POPULAR_MIN_PASSENGERS }} penumpang otomatis naik ke posisi terdepan sebagai rute favorit.
                 Pilih salah satu rambu untuk mengisi pencarian di atas. Harga di rambu adalah tarif hari biasa;
                 akhir pekan dan hari libur bisa berbeda.
             </p>
@@ -122,13 +123,19 @@
                                 aria-label="Isi pencarian {{ $fromCity }} ke {{ $toCity }}, mulai {{ $routeSign->formattedPrice() }}"
                             >
                                 <span class="lp-sign-face">
-                                    <span class="lp-sign-from">dari {{ $fromCity }}</span>
+                                    @if ($routeSign->is_favorite_route)
+                                        <span class="lp-sign-badge">Favorit &middot; {{ number_format((int) $routeSign->booked_passengers_count, 0, ',', '.') }} penumpang</span>
+                                    @endif
+                                    <span class="lp-sign-from">dari {{ $fromCity }} ({{ $routeSign->origin->name }})</span>
                                     <span class="lp-sign-to">
                                         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 4 11h5v11h6V11h5z" /></svg>
                                         {{ $toCity }}
                                     </span>
                                     <span class="lp-sign-meta">
                                         {{ $routeSign->duration }}@if ($routeSign->distance_km), {{ $routeSign->distance_km }} km @endif
+                                    </span>
+                                    <span class="lp-sign-meta" style="font-size: 0.8rem; opacity: 0.92;">
+                                        Jadwal: 06:00 – 20:30 WIB (Setiap 2 Jam)
                                     </span>
                                 </span>
                                 <span class="lp-sign-plate">mulai {{ $routeSign->formattedPrice() }}</span>
@@ -270,17 +277,34 @@
     <section class="lp-reviews" id="ulasan" aria-labelledby="ulasan-title">
         <div class="container lp-reviews-grid">
             <div class="lp-reviews-score">
+                <p class="lp-eyebrow">Ulasan Terverifikasi</p>
                 <h2 id="ulasan-title">Kata penumpang</h2>
                 <p class="lp-reviews-average"><b>{{ number_format($reviewAverage, 1, ',', '.') }}</b> dari 5</p>
-                <p>Rata-rata dari {{ $reviewCount }} ulasan setelah perjalanan selesai.</p>
+                <div class="lp-reviews-stars" aria-label="Rating {{ number_format($reviewAverage, 1, ',', '.') }} dari 5">
+                    @for ($star = 1; $star <= 5; $star++)
+                        <span class="{{ $star <= round($reviewAverage) ? 'is-filled' : '' }}">★</span>
+                    @endfor
+                </div>
+                <p>Rata-rata dari {{ $reviewCount }} ulasan penumpang setelah perjalanan selesai.</p>
+                @auth
+                    <a href="{{ route('dashboard.user.user-tiket', ['action' => 'review']) }}" class="lp-btn lp-btn--ghost" style="margin-top: 12px; display: inline-flex;">Tulis Ulasan Perjalanan</a>
+                @else
+                    <a href="{{ route('user.login') }}" class="lp-btn lp-btn--ghost" style="margin-top: 12px; display: inline-flex;">Masuk untuk Beri Ulasan</a>
+                @endauth
             </div>
 
             <ul class="lp-reviews-list">
                 @foreach ($reviews as $review)
                     @php
                         $reviewRoute = $review->schedule?->route;
+                        $starsCount = (int) round((float) $review->overall_rating);
                     @endphp
                     <li>
+                        <div class="lp-review-stars" aria-hidden="true">
+                            @for ($s = 1; $s <= 5; $s++)
+                                <span class="{{ $s <= $starsCount ? 'is-filled' : '' }}">★</span>
+                            @endfor
+                        </div>
                         <blockquote>{{ $review->comment }}</blockquote>
                         <p class="lp-review-meta">
                             <b>{{ \Illuminate\Support\Str::before($review->user?->name ?? 'Penumpang', ' ') ?: 'Penumpang' }}</b>
@@ -303,23 +327,57 @@
 
         <div class="lp-faq-list">
             <details>
-                <summary>Sampai kapan tiket bisa dibatalkan?</summary>
-                <p>Pembatalan bisa diajukan dari akunmu paling lambat 1 jam sebelum jam berangkat. Besaran refund ditentukan admin, dan dananya kembali lewat metode bayar yang kamu pakai. Kalau kamu memesan tanpa akun, masuk dengan Google memakai email yang sama dengan pesananmu; tiketnya ikut muncul di akun.</p>
+                <summary>
+                    <span>Sampai kapan tiket bisa dibatalkan?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
+                <p>Pembatalan/refund bisa diajukan dari akunmu paling lambat 1 jam sebelum jam berangkat. Pengajuan refund akan diperiksa terlebih dahulu untuk mendapatkan ACC dari Admin, dan setelah disetujui dana otomatis dikembalikan penuh sesuai ketentuan ke metode pembayaran yang kamu pakai.</p>
             </details>
             <details>
-                <summary>Berapa lama kursi ditahan saat saya membayar?</summary>
+                <summary>
+                    <span>Apakah harus login terlebih dahulu untuk memesan tiket?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
+                <p>Kamu bebas mengecek rute dan mencari jadwal keberangkatan di beranda tanpa login. Namun saat memilih jadwal dan kursi untuk memesan tiket, kamu wajib masuk ke akun terlebih dahulu (atau daftar akun baru/masuk dengan Google) agar e-ticket, notifikasi jadwal, dan pengajuan refund tercatat aman di akunmu.</p>
+            </details>
+            <details>
+                <summary>
+                    <span>Berapa lama kursi ditahan saat saya membayar?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
                 <p>15 menit. Kalau pembayaran belum masuk sampai batas itu, booking batal otomatis dan kursinya dilepas untuk penumpang lain.</p>
             </details>
             <details>
-                <summary>Kenapa harga akhir pekan berbeda?</summary>
+                <summary>
+                    <span>Kenapa harga akhir pekan berbeda?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
                 <p>Tiap rute punya tarif hari biasa, akhir pekan, dan hari libur. Harga yang kamu bayar mengikuti tanggal berangkat yang kamu pilih.</p>
             </details>
             <details>
-                <summary>Kapan saya harus sudah di pool?</summary>
+                <summary>
+                    <span>Kapan saya harus sudah di pool?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
                 <p>Boarding dibuka 15 menit sebelum jam berangkat. Siapkan QR e-ticket di HP supaya petugas bisa langsung memindainya.</p>
             </details>
             <details>
-                <summary>Bagaimana kalau saya tidak datang?</summary>
+                <summary>
+                    <span>Bagaimana kalau saya tidak datang?</span>
+                    <span class="lp-faq-dropdown-icon" aria-hidden="true">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10 12.5 15 7.5"></polyline></svg>
+                    </span>
+                </summary>
                 <p>Tiket dicatat sebagai tidak hadir (no show), hangus, dan tidak bisa direfund. Kalau rencanamu berubah, batalkan paling lambat 1 jam sebelum berangkat.</p>
             </details>
         </div>
@@ -343,7 +401,7 @@
 
     <div class="container lp-dusk-copy">
         <h2 id="dusk-title">Tinggal pilih tanggalnya.</h2>
-        <p>Cek rute, jam, dan kursi, lalu pesan langsung. Tidak perlu daftar akun dulu.</p>
+        <p>Cek rute, jam, dan kursi di beranda, lalu masuk ke akunmu untuk memesan tiket perjalanan dengan aman.</p>
         <a href="#cari" class="lp-btn lp-btn--light" data-focus-search>Isi pencarian</a>
     </div>
 </section>

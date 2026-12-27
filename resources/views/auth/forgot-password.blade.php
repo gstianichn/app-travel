@@ -4,23 +4,31 @@
 
 @section('content')
     <h1 class="au-title">Lupa password</h1>
-    <p class="au-lead">Tulis email akunmu. Kami kirim tautan untuk membuat password baru ke email itu.</p>
+    <p class="au-lead">Masukkan alamat email akun TravelKu Anda. Kami akan mengirimkan 6 digit kode verifikasi (OTP) untuk mengatur ulang password Anda.</p>
 
     @if (session('status'))
-        <p class="au-alert au-alert--ok" role="status">{{ session('status') }}</p>
+        <div class="au-alert au-alert--ok" role="status">
+            <p style="margin: 0; font-weight: 700;">{{ session('status') }}</p>
+        </div>
+    @endif
+
+    @if ($errors->any())
+        <div class="au-alert au-alert--error" role="alert">
+            <p style="margin: 0; font-weight: 700;">{{ $errors->first() }}</p>
+        </div>
     @endif
 
     <form method="POST" action="{{ route('password.email') }}" class="au-form" data-auth-form>
         @csrf
 
         <div class="au-field">
-            <label for="email">Email</label>
+            <label for="email">Alamat Email</label>
             <input
                 type="email"
                 id="email"
                 name="email"
-                value="{{ old('email') }}"
-                placeholder="email@contoh.com"
+                value="{{ old('email', session('reset_email')) }}"
+                placeholder="nama@email.com"
                 autocomplete="email"
                 required
                 autofocus
@@ -31,13 +39,18 @@
             @enderror
         </div>
 
-        <button type="submit" class="au-btn" data-label="Kirim tautan" data-busy-label="Mengirim...">
+        <button type="submit" class="au-btn" data-label="Kirim Kode OTP" data-busy-label="Mengirim kode OTP...">
             <span class="au-btn-spinner" aria-hidden="true"></span>
-            <span data-label>Kirim tautan</span>
+            <span data-label>Kirim Kode OTP</span>
         </button>
     </form>
 
-    <div class="au-switch">
-        <p>Sudah ingat? <a href="{{ route('user.login') }}" class="au-link">Kembali ke halaman masuk</a></p>
+    <div class="au-switch" style="display: grid; gap: 12px;">
+        <p class="au-or" style="margin: 4px 0;">atau masuk langsung</p>
+        <a href="{{ route('auth.google.redirect') }}" class="au-google">
+            @include('auth.partials.google-mark')
+            Masuk dengan Akun Google
+        </a>
+        <p style="margin: 0;">Sudah ingat kata sandi? <a href="{{ route('user.login') }}" class="au-link">Kembali ke halaman masuk</a></p>
     </div>
 @endsection

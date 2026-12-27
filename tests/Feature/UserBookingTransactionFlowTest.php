@@ -71,6 +71,8 @@ beforeEach(function () {
 
     $this->vehicle->ensureSeatsExist();
 
+    $this->travelTo(Carbon::today()->setTime(8, 0));
+
     $this->schedule = Schedule::firstOrCreate(
         [
             'route_id' => $this->route->id,
@@ -190,6 +192,7 @@ test('subflow 3: user can validate promo and save passenger data with quick pass
     $promoResponse = $this->actingAs($this->user)->postJson(route('dashboard.user.booking.validate-promo'), [
         'booking_id' => $booking->id,
         'promo_code' => 'HEMATLIBURAN',
+        'payment_channel' => 'bca',
     ]);
 
     $promoResponse->assertOk();
@@ -212,6 +215,7 @@ test('subflow 3: user can validate promo and save passenger data with quick pass
             ],
         ],
         'promo_code' => 'HEMATLIBURAN',
+        'payment_channel' => 'bca',
     ]);
 
     $saveResponse->assertRedirect(route('dashboard.user.booking.pembayaran', $booking));
@@ -474,6 +478,11 @@ test('flow b: user cannot cancel booking if cut-off time has passed (within H-1 
 });
 
 test('flow c: completed trips allow submitting multi-metric reviews connected to vehicle and driver', function () {
+    $this->schedule->update([
+        'departure_date' => Carbon::yesterday()->toDateString(),
+        'trip_status' => 'completed',
+    ]);
+
     $completedBooking = Booking::create([
         'booking_code' => 'TRV-REV-007',
         'user_id' => $this->user->id,
@@ -482,6 +491,15 @@ test('flow c: completed trips allow submitting multi-metric reviews connected to
         'subtotal' => 125000,
         'total_price' => 125000,
         'status' => 'completed',
+    ]);
+
+    Payment::create([
+        'booking_id' => $completedBooking->id,
+        'order_id' => 'ORD-REV-007',
+        'payment_method' => 'Virtual Account BCA',
+        'gross_amount' => 125000,
+        'status' => 'paid',
+        'paid_at' => now()->subDay(),
     ]);
 
     $reviewResponse = $this->actingAs($this->user)->post(route('dashboard.user.tiket.review', $completedBooking), [
@@ -617,4 +635,17 @@ test('concurrency control: user can lock seat after previous seat lock has expir
     expect($newBooking)->not->toBeNull();
     expect($newBooking->status)->toBe('pending');
     expect($newBooking->passengers()->first()->seat_id)->toBe($seat->id);
+});
+
+test('lock seats rejects when seat count does not match passenger count', function () {
+    $seat = $this->vehicle->seats()->first();
+
+    $response = $this->actingAs($this->user)->post(route('dashboard.user.booking.lock-seats'), [
+        'schedule_id' => $this->schedule->id,
+        'passengers' => 2,
+        'seat_ids' => [$seat->id],
+    ]);
+
+    $response->assertSessionHasErrors(['seat_ids' => 'Jumlah kursi yang dipilih harus sama dengan jumlah penumpang.']);
+    expect(Booking::where('user_id', $this->user->id)->exists())->toBeFalse();
 });

@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use App\Mail\TicketIssuedMail;
 use App\Models\Booking;
 use App\Models\BookingPassenger;
+use App\Models\CsConversation;
+use App\Models\CsMessage;
+use App\Models\CustomerComplaint;
 use App\Models\Location;
 use App\Models\Payment;
 use App\Models\Refund;
@@ -17,11 +20,13 @@ use App\Models\TripReview;
 use App\Models\User;
 use App\Models\UserVoucher;
 use App\Notifications\BookingStatusNotification;
+use App\Notifications\DriverOperationalNotification;
 use App\Notifications\OperationalInfoNotification;
 use App\Notifications\TripReminderNotification;
 use App\Services\BookingAccess;
 use App\Services\MidtransService;
 use Carbon\Carbon;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -43,7 +48,7 @@ class UserDashboardController extends Controller
      */
     public function index(): View
     {
-        $locations = Location::where('is_active', true)->orderBy('name')->get();
+        $locations = Location::where('is_active', true)->orderBy('city')->orderBy('name')->get();
 
         // Cari perjalanan aktif / mendatang pengguna yang sudah terkonfirmasi
         $activeBooking = Booking::query()
@@ -55,7 +60,7 @@ class UserDashboardController extends Controller
                 'ticket',
             ])
             ->where('user_id', Auth::id())
-            ->whereIn('status', ['paid', 'confirmed', 'success', 'lunas'])
+            ->whereIn('status', ['paid', 'Paid', 'confirmed', 'Confirmed', 'success', 'Success', 'lunas', 'Lunas', 'checked_in', 'Checked_in', 'refund_pending'])
             ->whereHas('schedule', function ($q) {
                 $q->whereDate('departure_date', '>=', Carbon::today()->toDateString());
             })
@@ -92,18 +97,18 @@ class UserDashboardController extends Controller
 
         // Metrik statistik Client Area
         $activeTicketsCount = Booking::where('user_id', Auth::id())
-            ->whereIn('status', ['paid', 'confirmed', 'success', 'lunas', 'checked_in'])
+            ->whereIn('status', ['paid', 'Paid', 'confirmed', 'Confirmed', 'success', 'Success', 'lunas', 'Lunas', 'checked_in', 'Checked_in', 'refund_pending'])
             ->whereHas('schedule', function ($q) {
                 $q->whereDate('departure_date', '>=', Carbon::today()->toDateString());
             })
             ->count();
 
         $completedTripsCount = Booking::where('user_id', Auth::id())
-            ->where('status', 'completed')
+            ->whereIn('status', ['completed', 'Completed'])
             ->count();
 
         $pendingPaymentsCount = Booking::where('user_id', Auth::id())
-            ->where('status', 'pending')
+            ->whereIn('status', ['pending', 'Pending'])
             ->where('expired_at', '>', Carbon::now())
             ->count();
 
@@ -126,7 +131,7 @@ class UserDashboardController extends Controller
      */
     public function search(Request $request): View
     {
-        $locations = Location::where('is_active', true)->orderBy('name')->get();
+        $locations = Location::where('is_active', true)->orderBy('city')->orderBy('name')->get();
 
         $searchPerformed = $request->hasAny(['origin', 'destination', 'departure_date', 'passengers']);
 
@@ -149,7 +154,7 @@ class UserDashboardController extends Controller
             $originLoc = Location::find($validated['origin']);
             $destLoc = Location::find($validated['destination']);
 
-            // Cek apakah rute antara kedua kota terhubung ke jaringan shuttle aktif
+            // Cek apakah rute antara kedua titik atau kedua kota terhubung ke jaringan shuttle aktif
             $route = Route::with(['origin', 'destination'])
                 ->where('origin_id', $validated['origin'])
                 ->where('destination_id', $validated['destination'])
@@ -157,6 +162,35 @@ class UserDashboardController extends Controller
                     $q->where('is_active', true)->orWhereNull('is_active');
                 })
                 ->first();
+
+            if (! $route && $originLoc?->city && $destLoc?->city && strtolower($originLoc->city) !== strtolower($destLoc->city)) {
+                $cityCorridor = Route::with(['origin', 'destination'])
+                    ->where(function ($q) {
+                        $q->where('is_active', true)->orWhereNull('is_active');
+                    })
+                    ->whereHas('origin', fn ($q) => $q->where('city', $originLoc->city))
+                    ->whereHas('destination', fn ($q) => $q->where('city', $destLoc->city))
+                    ->orderBy('price')
+                    ->first();
+
+                if ($cityCorridor) {
+                    $route = Route::firstOrCreate(
+                        [
+                            'origin_id' => $originLoc->id,
+                            'destination_id' => $destLoc->id,
+                        ],
+                        [
+                            'price' => $cityCorridor->price,
+                            'weekend_price' => $cityCorridor->weekend_price,
+                            'holiday_price' => $cityCorridor->holiday_price,
+                            'duration' => $cityCorridor->duration,
+                            'distance_km' => $cityCorridor->distance_km,
+                            'is_active' => true,
+                        ]
+                    );
+                    $route->load(['origin', 'destination']);
+                }
+            }
 
             $routeConnected = ($route !== null);
             $transitHub = null;
@@ -187,7 +221,6 @@ class UserDashboardController extends Controller
             $schedules = Schedule::query()
                 ->with(['route.origin', 'route.destination', 'vehicle.seats', 'driver.user'])
                 ->whereDate('departure_date', $validated['departure_date'])
-                ->where('available_seats', '>=', $passengerCount)
                 ->whereNotIn('status', ['cancelled', 'Cancelled', 'completed', 'Completed'])
                 // Departures that already left today cannot be booked any more.
                 ->when(
@@ -203,13 +236,23 @@ class UserDashboardController extends Controller
                 })
                 ->orderBy('departure_time')
                 ->get();
+
+            // Jadwal penuh tetap ditampilkan (nonaktif) agar klik pada jadwal penuh memberi feedback peringatan.
+            [$schedules, $fullSchedules] = $schedules->partition(
+                fn (Schedule $schedule) => (int) $schedule->available_seats >= $passengerCount
+            );
+            $schedules = $schedules->values();
+            $fullSchedules = $fullSchedules->values();
         } else {
             $transitHub = null;
         }
 
+        $fullSchedules ??= collect();
+
         return view('dashboard.user.user-search', compact(
             'locations',
             'schedules',
+            'fullSchedules',
             'searchPerformed',
             'routeConnected',
             'originLoc',
@@ -222,9 +265,40 @@ class UserDashboardController extends Controller
     /**
      * Sub-Flow 2: Pemilihan Armada & Denah Kursi (Seat Map).
      */
-    public function selectSeat(Request $request, Schedule $schedule): View
+    public function selectSeat(Request $request, Schedule $schedule): View|RedirectResponse
     {
+        if (! Auth::check()) {
+            $intendedUrl = $request->fullUrl();
+            $request->session()->put('url.intended', $intendedUrl);
+
+            return redirect()->route('user.login', ['redirect' => $intendedUrl])
+                ->with('status', 'Silakan masuk terlebih dahulu untuk memesan tiket perjalanan pilihan Anda. Belum punya akun? Kami merekomendasikan untuk membuat akun (Register) terlebih dahulu.');
+        }
+
+        if (Auth::check() && in_array(Auth::user()->status, ['inactive', 'blocked'], true)) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('user.login')->withErrors([
+                'email' => 'akun anda diblokir karena suatu kesalahan',
+            ]);
+        }
+
         $schedule->load(['route.origin', 'route.destination', 'vehicle', 'driver.user']);
+
+        // Tolak jadwal yang dibatalkan, selesai, sudah berangkat, atau sudah penuh (memicu flash error).
+        $isPast = $schedule->departureCarbon()->isPast();
+        $isClosedSchedule = in_array(strtolower((string) $schedule->status), ['cancelled', 'completed', 'departed', 'batal'], true) || $isPast;
+        if ($isClosedSchedule || (int) $schedule->available_seats <= 0) {
+            return redirect()->route('dashboard.user.search', array_filter([
+                'origin' => $schedule->route?->origin_id,
+                'destination' => $schedule->route?->destination_id,
+                'departure_date' => $schedule->departure_date?->toDateString(),
+            ]))->with('error', $isClosedSchedule
+                ? ($isPast ? 'Jadwal perjalanan ini sudah berangkat. Silakan pilih jadwal lain.' : 'Jadwal ini sudah tidak dapat dipesan. Silakan pilih jadwal lain.')
+                : 'Jadwal ini sudah penuh. Silakan pilih jam atau tanggal lain.');
+        }
 
         // Pastikan kursi armada terbuat
         if ($schedule->vehicle) {
@@ -248,10 +322,23 @@ class UserDashboardController extends Controller
      */
     public function lockSeats(Request $request): RedirectResponse
     {
+        if (Auth::check() && in_array(Auth::user()->status, ['inactive', 'blocked'], true)) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('user.login')->withErrors([
+                'email' => 'akun anda diblokir karena suatu kesalahan',
+            ]);
+        }
+
         $validated = $request->validate([
             'schedule_id' => ['required', 'integer', 'exists:schedules,id'],
-            'seat_ids' => ['required', 'array', 'min:1', 'max:10'],
+            'passengers' => ['required', 'integer', 'min:1', 'max:10'],
+            'seat_ids' => ['required', 'array', 'min:1', 'max:10', 'size:'.$request->integer('passengers')],
             'seat_ids.*' => ['required', 'integer', 'exists:seats,id'],
+        ], [
+            'seat_ids.size' => 'Jumlah kursi yang dipilih harus sama dengan jumlah penumpang.',
         ]);
 
         $seatIds = $validated['seat_ids'];
@@ -264,6 +351,17 @@ class UserDashboardController extends Controller
                 ->with('vehicle')
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Tolak jika jadwal dibatalkan, sudah selesai, sudah berangkat, atau lewat waktu
+            $isPast = $schedule->departureCarbon()->isPast();
+            $isClosedSchedule = in_array(strtolower((string) $schedule->status), ['cancelled', 'completed', 'departed', 'batal'], true) || $isPast;
+            if ($isClosedSchedule || (int) $schedule->available_seats < $passengersCount) {
+                return back()->with('error', $isPast
+                    ? 'Jadwal perjalanan ini sudah berangkat. Silakan pilih jadwal lain.'
+                    : ($isClosedSchedule
+                        ? 'Jadwal perjalanan ini sudah tidak dapat dipesan.'
+                        : 'Sisa kursi pada jadwal ini tidak mencukupi jumlah penumpang.'));
+            }
 
             // 2. Pessimistic lock pada baris kursi yang dipilih agar request konkuren tertahan
             $seats = Seat::whereIn('id', $seatIds)
@@ -282,18 +380,22 @@ class UserDashboardController extends Controller
             $ownPendingIds = $this->bookingAccess
                 ->scopeToCurrentVisitor(Booking::query())
                 ->where('schedule_id', $schedule->id)
-                ->where('status', 'pending')
+                ->whereRaw("LOWER(status) = 'pending'")
                 ->pluck('id')
                 ->all();
 
             $occupiedSeatIds = BookingPassenger::query()
                 ->whereHas('booking', function ($q) use ($schedule, $ownPendingIds) {
                     $q->where('schedule_id', $schedule->id)
+                        ->whereRaw("LOWER(status) NOT IN ('cancelled', 'expired', 'failed')")
                         ->where(function ($sub) use ($ownPendingIds) {
-                            $sub->whereIn('status', ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed'])
+                            $sub->whereRaw("LOWER(status) IN ('paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed', 'refund_pending')")
                                 ->orWhere(function ($pending) use ($ownPendingIds) {
-                                    $pending->where('status', 'pending')
-                                        ->where('expired_at', '>', Carbon::now())
+                                    $pending->whereRaw("LOWER(status) = 'pending'")
+                                        ->where(function ($exp) {
+                                            $exp->whereNull('expired_at')
+                                                ->orWhere('expired_at', '>', Carbon::now());
+                                        })
                                         ->whereNotIn('id', $ownPendingIds);
                                 });
                         });
@@ -416,16 +518,15 @@ class UserDashboardController extends Controller
         $code = strtoupper(trim($validated['promo_code']));
         $subtotal = (float) $booking->subtotal;
 
-        $originName = strtolower($booking->schedule?->route?->origin?->name ?? '');
-        $destinationName = strtolower($booking->schedule?->route?->destination?->name ?? '');
+        $originText = strtolower(trim(($booking->schedule?->route?->origin?->name ?? '').' '.($booking->schedule?->route?->origin?->city ?? '')));
+        $destinationText = strtolower(trim(($booking->schedule?->route?->destination?->name ?? '').' '.($booking->schedule?->route?->destination?->city ?? '')));
+        $isBandungJakarta = (str_contains($originText, 'bandung') && str_contains($destinationText, 'jakarta'))
+            || (str_contains($originText, 'jakarta') && str_contains($destinationText, 'bandung'));
 
         // Aturan validasi promo:
         if ($code === 'HEMATLIBURAN') {
             // Berlaku untuk Bandung - Jakarta PP, min transaksi Rp 100.000, diskon 25% max Rp 50.000
-            $isRouteValid = (str_contains($originName, 'bandung') || str_contains($destinationName, 'bandung'))
-                && (str_contains($originName, 'jakarta') || str_contains($destinationName, 'jakarta'));
-
-            if (! $isRouteValid) {
+            if (! $isBandungJakarta) {
                 return response()->json([
                     'valid' => false,
                     'message' => 'Voucer HEMATLIBURAN hanya berlaku untuk rute Bandung ke Jakarta atau sebaliknya.',
@@ -474,7 +575,7 @@ class UserDashboardController extends Controller
         }
 
         // Cek apakah ada di dompet voucher pengguna (UserVoucher)
-        $user = Auth::user();
+        $user = Auth::user() ?? $booking->user;
         if ($user) {
             $userVoucher = $user->vouchers()->where('code', $code)->first();
             if ($userVoucher) {
@@ -488,8 +589,7 @@ class UserDashboardController extends Controller
                 }
 
                 if ($userVoucher->applicable_route) {
-                    $routeMatch = str_contains(strtolower($originName), 'bandung') || str_contains(strtolower($destinationName), 'jakarta');
-                    if (! $routeMatch) {
+                    if (! $isBandungJakarta) {
                         return response()->json([
                             'valid' => false,
                             'message' => "Voucher {$code} hanya berlaku untuk rute: {$userVoucher->applicable_route}.",
@@ -538,20 +638,32 @@ class UserDashboardController extends Controller
 
         $validated = $request->validate([
             'booker_name' => ['required', 'string', 'max:150'],
-            'booker_phone' => ['required', 'string', 'max:25', 'regex:/^[0-9+\-\s()]{8,25}$/'],
+            'booker_phone' => ['required', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'booker_email' => ['required', 'email', 'max:150'],
             'passengers' => ['required', 'array'],
             'passengers.*.id' => ['required', 'integer', 'exists:booking_passengers,id'],
             'passengers.*.name' => ['required', 'string', 'max:150'],
-            'passengers.*.phone' => ['nullable', 'string', 'max:25'],
+            'passengers.*.phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'passengers.*.special_request' => ['nullable', 'string', 'max:255'],
             'promo_code' => ['nullable', 'string'],
             'notes' => ['nullable', 'string', 'max:500'],
-            'payment_channel' => ['nullable', 'string', 'in:bca,mandiri,bni,bri,bsi,seabank,qris,gopay,shopeepay'],
+            'payment_channel' => ['required', 'string', 'in:bca,mandiri,bni,bri,bsi,seabank,qris,gopay,shopeepay'],
             'payment_category' => ['nullable', 'string', 'in:va,qris,ewallet'],
         ], [
-            'booker_phone.regex' => 'Nomor HP hanya boleh berisi angka, spasi, +, atau -, minimal 8 digit.',
+            'booker_phone.regex' => 'Nomor telepon pemesan tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'booker_phone.min' => 'Nomor telepon pemesan minimal 11 digit angka.',
+            'booker_phone.max' => 'Nomor telepon pemesan maksimal 13 digit angka.',
+            'passengers.*.phone.regex' => 'Nomor telepon penumpang tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
+            'passengers.*.phone.min' => 'Nomor telepon penumpang minimal 11 digit angka.',
+            'passengers.*.phone.max' => 'Nomor telepon penumpang maksimal 13 digit angka.',
+            'payment_channel.required' => 'Silakan pilih metode pembayaran terlebih dahulu.',
         ]);
+
+        // Tolak / redirect jika booking sudah lunas (mencegah reset status bayar ke pending)
+        if ($booking->isPaid() || in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas', 'completed'])) {
+            return redirect()->route('dashboard.user.booking.sukses', $booking)
+                ->with('info', 'Pemesanan ini sudah lunas.');
+        }
 
         // Cek apakah waktu lock habis
         if ($booking->status === 'pending' && $booking->expired_at && $booking->expired_at->isPast()) {
@@ -563,31 +675,23 @@ class UserDashboardController extends Controller
         }
 
         $booking->loadMissing('schedule.route.origin', 'schedule.route.destination');
-        $originName = strtolower($booking->schedule?->route?->origin?->name ?? '');
-        $destinationName = strtolower($booking->schedule?->route?->destination?->name ?? '');
+        $originText = strtolower(trim(($booking->schedule?->route?->origin?->name ?? '').' '.($booking->schedule?->route?->origin?->city ?? '')));
+        $destinationText = strtolower(trim(($booking->schedule?->route?->destination?->name ?? '').' '.($booking->schedule?->route?->destination?->city ?? '')));
+        $isBandungJakarta = (str_contains($originText, 'bandung') && str_contains($destinationText, 'jakarta'))
+            || (str_contains($originText, 'jakarta') && str_contains($destinationText, 'bandung'));
 
         $subtotal = (float) $booking->subtotal;
         $discount = 0.0;
         $promoCode = strtoupper(trim($request->input('promo_code', '')));
         $appliedUserVoucher = null;
 
-        if ($promoCode === 'HEMATLIBURAN') {
-            $isRouteValid = (str_contains($originName, 'bandung') || str_contains($destinationName, 'bandung'))
-                && (str_contains($originName, 'jakarta') || str_contains($destinationName, 'jakarta'));
-            if ($isRouteValid && $subtotal >= 100000) {
-                $discount = min(50000, $subtotal * 0.25);
-            }
-        } elseif ($promoCode === 'TRAVELHEMAT' && $subtotal >= 100000) {
-            $discount = 20000;
-        }
-
-        $user = Auth::user();
+        $user = Auth::user() ?? $booking->user;
         if ($user && $promoCode) {
             $userVoucher = $user->vouchers()->where('code', $promoCode)->first();
             if ($userVoucher && $userVoucher->isActive()) {
                 $canApply = true;
                 if ($userVoucher->applicable_route) {
-                    $canApply = str_contains($originName, 'bandung') || str_contains($destinationName, 'jakarta');
+                    $canApply = $isBandungJakarta;
                 }
                 if ($canApply && $subtotal >= $userVoucher->min_transaction) {
                     if ($userVoucher->discount_type === 'percent') {
@@ -598,6 +702,16 @@ class UserDashboardController extends Controller
                     }
                     $appliedUserVoucher = $userVoucher;
                 }
+            }
+        }
+
+        if ($discount <= 0 && ! $appliedUserVoucher && $promoCode) {
+            if ($promoCode === 'HEMATLIBURAN') {
+                if ($isBandungJakarta && $subtotal >= 100000) {
+                    $discount = min(50000, $subtotal * 0.25);
+                }
+            } elseif ($promoCode === 'TRAVELHEMAT' && $subtotal >= 100000) {
+                $discount = 20000;
             }
         }
 
@@ -633,7 +747,8 @@ class UserDashboardController extends Controller
         }
 
         // Inisiasi charge transaksi ke Midtrans Payment Gateway
-        $channel = $request->input('payment_channel') ?: 'bca';
+        $availableChannels = array_keys(MidtransService::getAvailableChannels());
+        $channel = $request->input('payment_channel') ?: ($availableChannels[0] ?? 'bca');
         $midtransService = app(MidtransService::class);
         $chargeResponse = $midtransService->charge($booking, $channel);
         $this->applyMidtransChargeToPayment($booking, $chargeResponse, $channel);
@@ -755,6 +870,15 @@ class UserDashboardController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Forbidden'], 403);
         }
 
+        // Tolak jika booking sudah lunas
+        if ($booking->isPaid() || in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas', 'completed'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Pemesanan ini sudah lunas dan tidak dapat ditagihkan kembali.',
+                'redirect_url' => route('dashboard.user.booking.sukses', $booking),
+            ], 422);
+        }
+
         $midtransService = app(MidtransService::class);
         $chargeResponse = $midtransService->charge($booking, $validated['payment_channel']);
         $payment = $this->applyMidtransChargeToPayment($booking, $chargeResponse, $validated['payment_channel']);
@@ -841,6 +965,17 @@ class UserDashboardController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Missing order_id'], 400);
         }
 
+        // Webhook wajib bertanda tangan saat server key tersedia (kecuali simulator lokal) atau saat signature_key dikirim.
+        $midtransService = app(MidtransService::class);
+        if (($midtransService->requiresWebhookSignature() || array_key_exists('signature_key', $payload)) && ! $midtransService->verifySignature($payload)) {
+            Log::warning('Payment webhook ditolak: signature tidak valid', [
+                'order_id' => $orderId,
+                'signature_present' => isset($payload['signature_key']),
+            ]);
+
+            return response()->json(['status' => 'error', 'message' => 'Invalid signature'], 403);
+        }
+
         if (! is_string($rawStatus) || trim($rawStatus) === '') {
             return response()->json(['status' => 'error', 'message' => 'Missing transaction_status'], 400);
         }
@@ -855,17 +990,6 @@ class UserDashboardController extends Controller
         $booking = $payment->booking;
         if (! $booking) {
             return response()->json(['status' => 'error', 'message' => 'Associated booking not found'], 404);
-        }
-
-        // Webhook wajib bertanda tangan saat server key tersedia (kecuali simulator lokal).
-        $midtransService = app(MidtransService::class);
-        if ($midtransService->requiresWebhookSignature() && ! $midtransService->verifySignature($payload)) {
-            Log::warning('Payment webhook ditolak: signature tidak valid', [
-                'order_id' => $orderId,
-                'signature_present' => isset($payload['signature_key']),
-            ]);
-
-            return response()->json(['status' => 'error', 'message' => 'Invalid signature'], 403);
         }
 
         Log::info('Payment webhook diterima', [
@@ -1090,6 +1214,11 @@ class UserDashboardController extends Controller
             $expiry = $booking->expired_at;
         }
 
+        // Jika pembayaran saat ini sudah berstatus lunas, jangan reset status ke pending
+        $existingPayment = Payment::where('booking_id', $booking->id)->first();
+        $isExistingPaid = $existingPayment && in_array(strtolower((string) $existingPayment->status), ['success', 'settlement', 'paid', 'capture']);
+        $newPaymentStatus = $isExistingPaid ? $existingPayment->status : 'pending';
+
         return Payment::updateOrCreate(
             ['booking_id' => $booking->id],
             [
@@ -1103,7 +1232,7 @@ class UserDashboardController extends Controller
                 'notes' => $notes,
                 'gateway_provider' => 'midtrans',
                 'gateway_status' => $status,
-                'status' => 'pending',
+                'status' => $newPaymentStatus,
                 'expired_at' => $expiry,
                 'raw_response' => $chargeResponse,
             ]
@@ -1175,7 +1304,7 @@ class UserDashboardController extends Controller
                 'ticket',
             ])
             ->where('user_id', $userId)
-            ->whereIn('status', ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'refund_pending'])
+            ->whereIn('status', ['paid', 'Paid', 'confirmed', 'Confirmed', 'success', 'Success', 'lunas', 'Lunas', 'checked_in', 'Checked_in', 'refund_pending'])
             ->whereHas('schedule', function ($q) use ($cutoffDate1h, $cutoffTime1h) {
                 $q->where(function ($sub) use ($cutoffDate1h, $cutoffTime1h) {
                     $sub->whereDate('departure_date', '>', $cutoffDate1h)
@@ -1223,7 +1352,7 @@ class UserDashboardController extends Controller
                 'review',
             ])
             ->where('user_id', $userId)
-            ->whereIn('status', ['completed', 'cancelled', 'batal'])
+            ->whereIn('status', ['completed', 'Completed', 'cancelled', 'Cancelled', 'batal', 'Batal', 'expired', 'Expired'])
             ->latest()
             ->get();
 
@@ -1247,7 +1376,7 @@ class UserDashboardController extends Controller
                 'schedule.route.destination',
             ])
             ->where('user_id', $userId)
-            ->where('status', 'completed')
+            ->whereIn('status', ['completed', 'Completed'])
             ->doesntHave('review')
             ->latest()
             ->first();
@@ -1268,27 +1397,45 @@ class UserDashboardController extends Controller
         $ticket = Ticket::with('booking.passengers')->find($ticketId)
             ?? Ticket::with('booking.passengers')->where('booking_id', $ticketId)->first();
 
-        if (! $ticket) {
+        if ($ticket) {
+            $booking = $ticket->booking;
+            if ($booking && $booking->user_id !== Auth::id()) {
+                abort(403);
+            }
+
+            $ticketStatusLower = strtolower((string) $ticket->status);
+            $bookingStatusLower = strtolower((string) ($booking?->status ?? ''));
+
+            if (in_array($ticketStatusLower, ['cancelled', 'dibatalkan', 'refunded'], true) ||
+                in_array($bookingStatusLower, ['cancelled', 'refunded', 'failed', 'expired'], true)) {
+                return back()->with('error', 'Tiket yang telah dibatalkan tidak dapat di-check-in.');
+            }
+
+            if (! $booking || ! in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas'], true)) {
+                return back()->with('error', 'Check-in mandiri hanya dapat dilakukan untuk tiket yang sudah lunas.');
+            }
+        } else {
+            // Jika tiket belum terbit, cari booking milik user
             $booking = Booking::with('passengers')->where('id', $ticketId)->where('user_id', Auth::id())->firstOrFail();
-            $ticket = Ticket::firstOrCreate(
-                ['booking_id' => $booking->id],
-                [
-                    'ticket_number' => 'TKT-'.Carbon::now()->format('ymd').'-'.strtoupper(substr($booking->booking_code, -4)),
-                    'qr_code' => 'QR-'.$booking->booking_code,
-                    'status' => 'Valid',
-                ]
-            );
+
+            $bookingStatusLower = strtolower((string) $booking->status);
+            if (in_array($bookingStatusLower, ['cancelled', 'refunded', 'failed', 'expired'], true)) {
+                return back()->with('error', 'Tiket yang telah dibatalkan tidak dapat di-check-in.');
+            }
+
+            if (! in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas'], true)) {
+                return back()->with('error', 'Check-in mandiri hanya dapat dilakukan untuk tiket yang sudah lunas.');
+            }
+
+            $ticket = Ticket::create([
+                'booking_id' => $booking->id,
+                'ticket_number' => 'TKT-'.Carbon::now()->format('ymd').'-'.strtoupper(substr($booking->booking_code, -4)),
+                'qr_code' => 'QR-'.$booking->booking_code,
+                'status' => 'Valid',
+            ]);
         }
 
         $booking = $ticket->booking;
-        if ($booking && $booking->user_id !== Auth::id()) {
-            abort(403);
-        }
-
-        if (! $booking || ! in_array(strtolower($booking->status), ['paid', 'confirmed', 'success', 'lunas'])) {
-            return back()->with('error', 'Check-in mandiri hanya dapat dilakukan untuk tiket yang sudah lunas.');
-        }
-
         $now = Carbon::now();
 
         // 1. Update status tiket menjadi Boarded
@@ -1323,18 +1470,22 @@ class UserDashboardController extends Controller
             abort(403);
         }
 
+        if ($booking->refund()->whereIn('status', ['Diajukan', 'diajukan', 'Menunggu', 'menunggu', 'Pending', 'pending', 'Disetujui', 'disetujui', 'Approved', 'approved'])->exists()) {
+            return back()->with('error', 'Pengajuan refund untuk tiket ini sudah terdaftar dan sedang diproses.');
+        }
+
         // Pengecekan Syarat Waktu (Cut-off Time maksimal H-1 jam sebelum keberangkatan)
         if (! $booking->canRefund()) {
             return back()->with('error', 'Batas waktu pembatalan telah berakhir. Pembatalan dan refund hanya dapat diajukan maksimal H-1 jam sebelum keberangkatan armada.');
         }
 
-        $schedule = $booking->schedule;
-
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
             'bank_name' => ['required', 'string', 'max:50'],
-            'account_number' => ['required', 'string', 'max:50'],
+            'account_number' => ['required', 'string', 'max:50', 'regex:/^[0-9]+$/'],
             'account_holder' => ['required', 'string', 'max:100'],
+        ], [
+            'account_number.regex' => 'Nomor rekening hanya boleh berisi angka.',
         ]);
 
         $originalAmount = (float) $booking->total_price;
@@ -1342,19 +1493,23 @@ class UserDashboardController extends Controller
         $refundAmount = max(0, round($originalAmount * 0.75, 2)); // Dana kembali 75%
 
         DB::transaction(function () use ($booking, $validated, $originalAmount, $cancellationFee, $refundAmount) {
-            Refund::create([
-                'booking_id' => $booking->id,
-                'user_id' => Auth::id(),
-                'original_amount' => $originalAmount,
-                'cancellation_fee' => $cancellationFee,
-                'refund_percentage' => 75.00,
-                'amount' => $refundAmount,
-                'reason' => $validated['reason'],
-                'bank_name' => $validated['bank_name'],
-                'account_number' => $validated['account_number'],
-                'account_holder' => $validated['account_holder'],
-                'status' => 'Diajukan',
-            ]);
+            Refund::updateOrCreate(
+                ['booking_id' => $booking->id],
+                [
+                    'user_id' => Auth::id(),
+                    'original_amount' => $originalAmount,
+                    'cancellation_fee' => $cancellationFee,
+                    'refund_percentage' => 75.00,
+                    'amount' => $refundAmount,
+                    'reason' => $validated['reason'],
+                    'bank_name' => $validated['bank_name'],
+                    'account_number' => $validated['account_number'],
+                    'account_holder' => $validated['account_holder'],
+                    'status' => 'Diajukan',
+                    'processed_at' => null,
+                    'processed_by' => null,
+                ]
+            );
 
             // Status pemesanan diubah menjadi refund_pending (menunggu verifikasi & ACC admin).
             // Kursi tetap ditahan sampai admin menyetujui refund.
@@ -1362,6 +1517,9 @@ class UserDashboardController extends Controller
                 'status' => 'refund_pending',
             ]);
         });
+
+        $booking->load(['schedule.route.origin', 'schedule.route.destination']);
+        $booking->user?->notify(new BookingStatusNotification($booking, 'refund_submitted'));
 
         return back()->with('success', 'Pengajuan refund berhasil dikirim dan sedang menunggu persetujuan admin. Dana akan otomatis dikembalikan setelah disetujui.');
     }
@@ -1375,7 +1533,23 @@ class UserDashboardController extends Controller
             abort(403);
         }
 
-        if ($booking->status !== 'completed') {
+        $statusLower = strtolower((string) $booking->status);
+
+        if (in_array($statusLower, ['cancelled', 'batal', 'expired', 'failed'], true)) {
+            return back()->with('error', 'Ulasan tidak dapat dikirim untuk pesanan yang telah dibatalkan atau kedaluwarsa.');
+        }
+
+        if ($statusLower !== 'completed') {
+            return back()->with('error', 'Ulasan hanya dapat dikirim setelah perjalanan Anda selesai.');
+        }
+
+        if (! $booking->isPaid() && ! in_array(strtolower((string) $booking->payment?->status), ['paid', 'success', 'settlement'], true)) {
+            return back()->with('error', 'Ulasan tidak dapat dikirim untuk pesanan yang belum dibayar.');
+        }
+
+        $sched = $booking->schedule;
+        $isTripCompleted = $sched && $sched->trip_status === 'completed';
+        if (! $isTripCompleted && $sched && $sched->departureCarbon()->isFuture()) {
             return back()->with('error', 'Ulasan hanya dapat dikirim setelah perjalanan Anda selesai.');
         }
 
@@ -1416,7 +1590,7 @@ class UserDashboardController extends Controller
         $cutoffTime1h = $cutoff1h->format('H:i:s');
 
         $pastBookings = Booking::where('user_id', $userId)
-            ->whereIn('status', ['paid', 'confirmed', 'success', 'lunas', 'checked_in'])
+            ->whereIn('status', ['paid', 'Paid', 'confirmed', 'Confirmed', 'success', 'Success', 'lunas', 'Lunas', 'checked_in', 'Checked_in'])
             ->whereHas('schedule', function ($q) use ($cutoffDate1h, $cutoffTime1h) {
                 $q->where(function ($sub) use ($cutoffDate1h, $cutoffTime1h) {
                     $sub->whereDate('departure_date', '<', $cutoffDate1h)
@@ -1438,7 +1612,7 @@ class UserDashboardController extends Controller
         // Pastikan juga berdasarkan Carbon departureCarbon
         $allActiveBookings = Booking::with(['schedule', 'ticket'])
             ->where('user_id', $userId)
-            ->whereIn('status', ['paid', 'confirmed', 'success', 'lunas', 'checked_in'])
+            ->whereIn('status', ['paid', 'Paid', 'confirmed', 'Confirmed', 'success', 'Success', 'lunas', 'Lunas', 'checked_in', 'Checked_in'])
             ->get();
 
         foreach ($allActiveBookings as $b) {
@@ -1583,6 +1757,21 @@ class UserDashboardController extends Controller
                 $msg = 'Push & Riwayat Notifikasi Terkirim: Transaksi Dibatalkan ⚠️ (Waktu Habis)';
                 break;
 
+            case 'refund_submitted':
+                $user->notify(new BookingStatusNotification($booking, 'refund_submitted'));
+                $msg = 'Push & Riwayat Notifikasi Terkirim: Pengajuan Refund Diterima';
+                break;
+
+            case 'refund_approved':
+                $user->notify(new BookingStatusNotification($booking, 'refund_approved'));
+                $msg = 'Push & Riwayat Notifikasi Terkirim: Pengajuan Refund Disetujui ✅';
+                break;
+
+            case 'refund_rejected':
+                $user->notify(new BookingStatusNotification($booking, 'refund_rejected'));
+                $msg = 'Push & Riwayat Notifikasi Terkirim: Pengajuan Refund Ditolak ⚠️';
+                break;
+
             case 'reminder_2h':
                 $user->notify(new TripReminderNotification(
                     $booking,
@@ -1666,10 +1855,11 @@ class UserDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'nik' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'phone' => ['nullable', 'string', 'max:25'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'is_primary' => ['nullable', 'boolean'],
         ], [
             'nik.regex' => 'Nomor Identitas Kependudukan (NIK) harus terdiri dari 16 digit angka.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user = $request->user();
@@ -1701,10 +1891,11 @@ class UserDashboardController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'nik' => ['nullable', 'string', 'regex:/^[0-9]{16}$/'],
-            'phone' => ['nullable', 'string', 'max:25'],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
             'is_primary' => ['nullable', 'boolean'],
         ], [
             'nik.regex' => 'Nomor Identitas Kependudukan (NIK) harus terdiri dari 16 digit angka.',
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $isPrimary = $request->boolean('is_primary');
@@ -1889,8 +2080,10 @@ class UserDashboardController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email,'.$user->id],
-            'phone' => ['nullable', 'string', 'max:25'],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', 'unique:users,email,'.$user->id],
+            'phone' => ['nullable', 'string', 'min:11', 'max:13', 'regex:/^08[0-9]{9,11}$/'],
+        ], [
+            'phone.regex' => 'Nomor telepon tidak valid. Wajib diawali 08 dan terdiri dari 11–13 digit angka.',
         ]);
 
         $user->update($validated);
@@ -1931,12 +2124,12 @@ class UserDashboardController extends Controller
     }
 
     /**
-     * Helper: Inisialisasi data bawaan untuk demo/testing (Saved Passengers & Vouchers).
-     * Hanya dijalankan pada automated test suite agar simulasi lokal pengguna tetap bersih.
+     * Helper: Inisialisasi data bawaan untuk akun pengguna (Saved Passengers & Vouchers).
+     * Dijalankan secara konsisten baik pada aplikasi asli maupun saat testing.
      */
     protected function ensureUserPresets(User $user): void
     {
-        // 1. Saved Passengers (Always ensure user's own primary preset exists)
+        // 1. Saved Passengers (Pastikan preset data penumpang utama pengguna selalu ada)
         if ($user->savedPassengers()->count() === 0) {
             $user->savedPassengers()->create([
                 'name' => $user->name,
@@ -1944,26 +2137,6 @@ class UserDashboardController extends Controller
                 'phone' => $user->phone ?? '081234567890',
                 'is_primary' => true,
             ]);
-
-            if (app()->runningUnitTests() || config('app.debug')) {
-                $user->savedPassengers()->create([
-                    'name' => 'Budi Santoso',
-                    'nik' => '3273021405880002',
-                    'phone' => '081234567891',
-                    'is_primary' => false,
-                ]);
-
-                $user->savedPassengers()->create([
-                    'name' => 'Sari Dewi',
-                    'nik' => '3273045209930003',
-                    'phone' => '081298765432',
-                    'is_primary' => false,
-                ]);
-            }
-        }
-
-        if (! app()->runningUnitTests()) {
-            return;
         }
 
         // 2. User Vouchers
@@ -2029,7 +2202,8 @@ class UserDashboardController extends Controller
     protected function releaseExpiredLocks(Schedule $schedule): void
     {
         $expiredBookings = Booking::where('schedule_id', $schedule->id)
-            ->where('status', 'pending')
+            ->whereRaw("LOWER(status) = 'pending'")
+            ->whereNotNull('expired_at')
             ->where('expired_at', '<=', Carbon::now())
             ->lockForUpdate()
             ->get();
@@ -2060,14 +2234,14 @@ class UserDashboardController extends Controller
         // Cari semua passenger yang memesan jadwal ini di booking yang belum dibatalkan
         $activeBookings = $schedule->bookings()
             ->with(['passengers.seat', 'user'])
-            ->whereNotIn('status', ['cancelled', 'Cancelled'])
+            ->whereRaw("LOWER(status) NOT IN ('cancelled', 'expired', 'failed')")
             ->get();
 
         $occupiedSeats = [];
         foreach ($activeBookings as $b) {
-            $bookingStatusLower = strtolower($b->status);
-            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed']);
-            $isPendingLock = ($b->status === 'pending') && $b->expired_at && $b->expired_at->isFuture();
+            $bookingStatusLower = strtolower((string) $b->status);
+            $isPaid = in_array($bookingStatusLower, ['paid', 'confirmed', 'success', 'lunas', 'checked_in', 'boarded', 'completed', 'refund_pending'], true);
+            $isPendingLock = ($bookingStatusLower === 'pending') && (! $b->expired_at || $b->expired_at->isFuture());
 
             if (! $isPaid && ! $isPendingLock) {
                 continue;
@@ -2075,8 +2249,8 @@ class UserDashboardController extends Controller
 
             foreach ($b->passengers as $p) {
                 if ($p->seat_id) {
-                    $passengerStatusLower = strtolower($p->status ?? '');
-                    $isPassengerCheckedIn = in_array($passengerStatusLower, ['checked_in', 'boarded', 'hadir', 'selesai']);
+                    $passengerStatusLower = strtolower((string) ($p->boarding_status ?: $p->status ?: ''));
+                    $isPassengerCheckedIn = in_array($passengerStatusLower, ['checked_in', 'boarded', 'hadir', 'selesai'], true);
                     $status = ($isPaid || $isPassengerCheckedIn) ? 'paid' : ($this->bookingAccess->canAccess($b) ? 'my_lock' : 'locked');
                     $occupiedSeats[$p->seat_id] = [
                         'status' => $status,
@@ -2195,6 +2369,262 @@ class UserDashboardController extends Controller
 
     protected function authorizeBookingAccess(Booking $booking): void
     {
+        if (Auth::check() && in_array(Auth::user()->status, ['inactive', 'blocked'], true)) {
+            Auth::logout();
+            request()->session()->invalidate();
+            request()->session()->regenerateToken();
+
+            throw new HttpResponseException(
+                redirect()->route('user.login')->withErrors([
+                    'email' => 'akun anda diblokir karena suatu kesalahan',
+                ])
+            );
+        }
+
         abort_unless($this->bookingAccess->canAccess($booking), 403, 'Pesanan ini tidak bisa dibuka dari sesi ini.');
+    }
+
+    /**
+     * Halaman Bantuan & Live Chat Customer Service untuk penumpang.
+     */
+    public function bantuanCs(Request $request): View
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $selectedId = $request->integer('conversation');
+
+        // Sinkronkan percakapan yang eskalasinya sudah diselesaikan Admin agar statusnya "Sudah Diatasi"
+        $openUserConversations = CsConversation::query()
+            ->where('user_id', $user->id)
+            ->where('status', '!=', 'resolved')
+            ->with(['messages' => fn ($q) => $q->where('message_type', 'escalation')])
+            ->get();
+
+        foreach ($openUserConversations as $openConv) {
+            $ticketCodes = $openConv->messages
+                ->map(fn (CsMessage $m) => $m->meta['ticket_code'] ?? null)
+                ->filter()
+                ->values();
+
+            $resolvedComplaint = CustomerComplaint::query()
+                ->where('is_escalated', true)
+                ->where('status', 'selesai')
+                ->where(function ($q) use ($ticketCodes, $openConv) {
+                    if ($ticketCodes->isNotEmpty()) {
+                        $q->whereIn('ticket_code', $ticketCodes);
+                    }
+                    $q->orWhere('description', 'like', '%'.$openConv->conversation_code.'%');
+                })
+                ->latest('resolved_at')
+                ->first();
+
+            if ($resolvedComplaint) {
+                $now = $resolvedComplaint->resolved_at ?? now();
+                $notesText = ! empty($resolvedComplaint->follow_up_notes)
+                    ? "\nCatatan penyelesaian: {$resolvedComplaint->follow_up_notes}"
+                    : '';
+
+                CsMessage::create([
+                    'conversation_id' => $openConv->id,
+                    'sender_id' => $openConv->assigned_to,
+                    'sender_type' => 'agent',
+                    'message_type' => 'text',
+                    'body' => "Halo {$openConv->customer_name}, kendala Anda ({$resolvedComplaint->ticket_code}) telah selesai diatasi oleh tim Admin TravelKu.{$notesText}\n\nPercakapan ini telah ditutup otomatis karena kendala sudah selesai. Terima kasih telah menggunakan layanan TravelKu.",
+                    'meta' => [
+                        'auto_closed_by_admin' => true,
+                        'complaint_id' => $resolvedComplaint->id,
+                        'ticket_code' => $resolvedComplaint->ticket_code,
+                    ],
+                ]);
+
+                $openConv->update([
+                    'status' => 'resolved',
+                    'resolved_at' => $now,
+                    'last_agent_reply_at' => $now,
+                    'last_message_at' => $now,
+                ]);
+            }
+        }
+
+        $conversations = CsConversation::query()
+            ->where('user_id', $user->id)
+            ->with([
+                'booking.schedule.route.origin',
+                'booking.schedule.route.destination',
+                'assignedAgent',
+                'messages' => fn ($q) => $q->where('message_type', '!=', 'internal_note')->latest('id')->limit(1),
+            ])
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $activeConversation = null;
+        if ($selectedId > 0) {
+            $activeConversation = CsConversation::query()
+                ->where('user_id', $user->id)
+                ->with([
+                    'booking.schedule.route.origin',
+                    'booking.schedule.route.destination',
+                    'booking.schedule.vehicle',
+                    'assignedAgent',
+                    'messages' => fn ($q) => $q->where('message_type', '!=', 'internal_note')->orderBy('created_at')->orderBy('id'),
+                ])
+                ->find($selectedId);
+        }
+
+        if (! $activeConversation && $conversations->isNotEmpty()) {
+            $activeConversation = CsConversation::query()
+                ->where('user_id', $user->id)
+                ->with([
+                    'booking.schedule.route.origin',
+                    'booking.schedule.route.destination',
+                    'booking.schedule.vehicle',
+                    'assignedAgent',
+                    'messages' => fn ($q) => $q->where('message_type', '!=', 'internal_note')->orderBy('created_at')->orderBy('id'),
+                ])
+                ->find($conversations->first()->id);
+        }
+
+        $userBookings = Booking::query()
+            ->where('user_id', $user->id)
+            ->with(['schedule.route.origin', 'schedule.route.destination'])
+            ->latest()
+            ->take(15)
+            ->get();
+
+        return view('dashboard.user.user-bantuan-cs', [
+            'conversations' => $conversations,
+            'activeConversation' => $activeConversation,
+            'userBookings' => $userBookings,
+        ]);
+    }
+
+    /**
+     * Penumpang memulai percakapan Live Chat baru dengan Customer Service.
+     */
+    public function storeCsConversation(Request $request): RedirectResponse
+    {
+        /** @var User $user */
+        $user = Auth::user();
+
+        $validated = $request->validate([
+            'booking_id' => ['nullable', 'integer'],
+            'subject' => ['nullable', 'string', 'max:160'],
+            'message' => ['required', 'string', 'min:3', 'max:2000'],
+        ], [
+            'message.required' => 'Pesan untuk Customer Service wajib diisi.',
+            'message.min' => 'Pesan minimal 3 karakter.',
+        ]);
+
+        $booking = null;
+        if (! empty($validated['booking_id'])) {
+            $booking = Booking::query()
+                ->where('id', $validated['booking_id'])
+                ->where('user_id', $user->id)
+                ->first();
+        }
+
+        $now = now();
+
+        $conversation = CsConversation::create([
+            'conversation_code' => CsConversation::generateCode(),
+            'user_id' => $user->id,
+            'booking_id' => $booking?->id,
+            'customer_name' => $user->name,
+            'customer_phone' => $user->phone,
+            'subject' => trim((string) ($validated['subject'] ?? '')) ?: ($booking ? "Bantuan Booking {$booking->booking_code}" : 'Bantuan Pelanggan'),
+            'status' => 'unassigned',
+            'last_customer_message_at' => $now,
+            'last_message_at' => $now,
+        ]);
+
+        CsMessage::create([
+            'conversation_id' => $conversation->id,
+            'sender_id' => $user->id,
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'body' => trim($validated['message']),
+        ]);
+
+        $this->notifyCsOfCustomerMessage($conversation, trim($validated['message']), true);
+
+        return redirect()
+            ->route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
+            ->with('success', 'Pesan Anda telah terkirim ke Customer Service TravelKu.');
+    }
+
+    /**
+     * Penumpang mengirim balasan lanjutan pada percakapan Customer Service miliknya.
+     */
+    public function replyCsConversation(Request $request, CsConversation $conversation): RedirectResponse
+    {
+        /** @var User $user */
+        $user = Auth::user();
+
+        abort_unless((int) $conversation->user_id === (int) $user->id, 403, 'Percakapan ini bukan milik akun Anda.');
+
+        if ($conversation->status === 'resolved') {
+            return redirect()
+                ->route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
+                ->with('error', 'Percakapan ini telah ditutup karena kendala Anda sudah selesai diatasi. Silakan mulai percakapan baru jika membutuhkan bantuan lain.');
+        }
+
+        $validated = $request->validate([
+            'message' => ['required', 'string', 'min:1', 'max:2000'],
+        ], [
+            'message.required' => 'Isi pesan tidak boleh kosong.',
+        ]);
+
+        $now = now();
+
+        CsMessage::create([
+            'conversation_id' => $conversation->id,
+            'sender_id' => $user->id,
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'body' => trim($validated['message']),
+        ]);
+
+        $conversation->update([
+            'last_customer_message_at' => $now,
+            'last_message_at' => $now,
+        ]);
+
+        $this->notifyCsOfCustomerMessage($conversation, trim($validated['message']), false);
+
+        return redirect()
+            ->route('dashboard.user.bantuan-cs', ['conversation' => $conversation->id])
+            ->with('success', 'Pesan terkirim ke Customer Service.');
+    }
+
+    /**
+     * Kirim notifikasi ke seluruh akun Customer Service saat penumpang meminta bantuan atau mengirim pesan.
+     */
+    private function notifyCsOfCustomerMessage(CsConversation $conversation, string $messageBody, bool $isNewConversation): void
+    {
+        $csAgents = User::query()
+            ->whereIn('role', ['cs', 'customer_service'])
+            ->get();
+
+        $customerName = $conversation->customer_name ?: 'Penumpang';
+        $bookingRef = $conversation->booking?->booking_code ? " (Booking {$conversation->booking->booking_code})" : '';
+        $title = $isNewConversation
+            ? "Bantuan Baru dari {$customerName}{$bookingRef}"
+            : "Pesan Baru dari {$customerName}{$bookingRef}";
+
+        foreach ($csAgents as $agent) {
+            $agent->notify(new DriverOperationalNotification(
+                title: $title,
+                message: Str::limit($messageBody, 150),
+                statusType: 'cs_customer_message',
+                deepLinkUrl: route('dashboard.customer-service.live-chat', ['conversation' => $conversation->id]),
+                actionLabel: 'Buka Live Chat',
+                meta: [
+                    'conversation_id' => $conversation->id,
+                    'conversation_code' => $conversation->conversation_code,
+                    'customer_name' => $customerName,
+                ],
+            ));
+        }
     }
 }
